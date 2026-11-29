@@ -19,6 +19,8 @@ POS, NEG, IGN = 1, 0, -1   # POS = ilk sinif (yildiz); cok sinifli ayarda k = k.
 DEFAULTS = dict(
     splits=["train", "val", "test"],
     image_glob="{split}/goruntuler/*.fits",
+    split_table=None,           # bolumler klasor yerine tabloda ise: {"file": "tiles.csv", "name": "ad", "split": "bolum",
+                                #   "image_path": "tiles/{name}.fits.gz"}; label_path'te {split} kullanilmaz
     label_path="{split}/etiketler/{name}.csv",
     noise=None,                 # gurultu katmanlari (RMS); yoksa her goruntunun gurultusu MAD ile tahmin edilir
     noise_kind="rms",           # "rms" ya da "weight" (ters varyans)
@@ -70,6 +72,13 @@ def _hdu(h, key):
     return h[key] if isinstance(key, str) else h[int(key)]
 
 
+def _band(h, key):
+    """Bant verisi: HDU adi / sirasi, ya da [HDU, duzlem] (tek HDU'da (C,H,W) kup, ornegin PHAST karolari)."""
+    if isinstance(key, (list, tuple)):
+        return np.asarray(_hdu(h, key[0]).data[int(key[1])], dtype=np.float32)
+    return np.asarray(_hdu(h, key).data, dtype=np.float32)
+
+
 def read_image(fits_path, cfg):
     """FITS'ten bantlari okuyup normalize eder.
     Donus: x (C,H,W) float32 = asinh(S/N / stretch), valid (H,W) bool (veri var), flagged (H,W) bool
@@ -77,8 +86,8 @@ def read_image(fits_path, cfg):
     verilir (ag gercek goruntulerde de bunlari gorecek), sadece kayipta ve olcumde yok sayilir."""
     from astropy.io import fits
     with fits.open(fits_path, memmap=False) as h:
-        sci = [np.asarray(_hdu(h, b).data, dtype=np.float32) for b in cfg["bands"]]
-        noise = [np.asarray(_hdu(h, b).data, dtype=np.float32) for b in cfg["noise"]] if cfg.get("noise") else None
+        sci = [_band(h, b) for b in cfg["bands"]]
+        noise = [_band(h, b) for b in cfg["noise"]] if cfg.get("noise") else None
         flag = np.asarray(_hdu(h, cfg["flag_hdu"]).data).astype(np.int64) if cfg.get("flag_hdu") else None
     return normalize(sci, noise, flag, cfg)
 
@@ -148,12 +157,16 @@ def _inv_tf(v, kind):
     return v
 
 
+def read_table(path):
+    return pd.read_parquet(path) if str(path).lower().endswith(".parquet") else pd.read_csv(path, low_memory=False)
+
+
 def read_labels(csv_path, cfg, extra_path=None):
     """Resmi katalog etiketlerini egitim sinifina cevirir: k >= 1 = cfg['classes'] icindeki k. sinif,
     -1 = yok say, 0 = hicbir sinif (ornegin sahte tespit; ag burada bir sey bulmamali).
     Etiketlerin kendisi degismez; sadece hangi resmi etiketin nasil kullanilacagi secilir.
     Ozellikler (cfg['props']) ek etiket dosyasindan okunur, donusturulur (log vb.); eksikse NaN."""
-    d = pd.read_csv(csv_path, low_memory=False)
+    d = read_table(csv_path)
     if extra_path is not None and Path(extra_path).exists():
         e = pd.read_csv(extra_path, low_memory=False)
         e = e.drop(columns=[c for c in e.columns if c in d.columns and c != "object_id"])
@@ -475,6 +488,7 @@ def summarize(results, cfg, thr=None):
         conf[k - 1, K] = int((a["ntrue"] == k).sum()) - int(conf[k - 1, :K].sum())
     out["karisiklik"] = pd.DataFrame(conf, index=names, columns=names + ["bulunamadi"]).to_dict()
     out["sahte_tespit"] = int((kept & (tcls == 0) & ~ign).sum())
+    out["yok_sayilan_kaynak_ustunde"] = int((kept & (tcls == 0) & ign).sum())   # ne dogru ne yanlis sayilir
     f1s = [out["sinif"][n]["f1"] for n in names]
     out["f1_ort"] = round(float(np.mean(f1s)), 4)
     return out

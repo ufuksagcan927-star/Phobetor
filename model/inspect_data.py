@@ -105,12 +105,14 @@ def main():
         cfg = load_config(a.config)
         print(f"\n== Ayar denemesi: {a.config}")
         split = cfg["splits"][0]
-        files = sorted(glob.glob(str(root / cfg["image_glob"].format(split=split))))
-        print(f"  '{cfg['image_glob'].format(split=split)}' -> {len(files)} goruntu")
+        from prepare import list_split, sample_name
+        for sp in cfg["splits"]:
+            print(f"  bolum {sp}: {len(list_split(root, cfg, sp))} goruntu")
+        jobs = list_split(root, cfg, split)
+        files = [j[0] for j in jobs]
         if files:
-            from prepare import sample_name
             name = sample_name(files[0])
-            lp = root / cfg["label_path"].format(split=split, name=name)
+            lp = jobs[0][1]
             print(f"  etiket: {lp} {'VAR' if lp.exists() else 'YOK'}")
             x, valid, flagged = read_image(files[0], cfg)
             print(f"  goruntu okundu: {x.shape}, gecerli %{100 * valid.mean():.1f}, bayrakli %{100 * flagged.mean():.1f}")

@@ -152,8 +152,9 @@ def evaluate_split(model, split, cfg, device, limit=0, thr_decode=0.05):
     """Her goruntu icin (tespitler, esleme, etiketler) listesi."""
     model.eval()
     results = []
-    n = len(split) if not limit else min(limit, len(split))
-    for i in range(n):
+    # ara dogrulamada goruntuler bolume esit aralikla yayilir (ilk N degil), boylece butun seritler temsil edilir
+    idx = range(len(split)) if not limit or limit >= len(split) else np.unique(np.linspace(0, len(split) - 1, limit).round().astype(int))
+    for i in idx:
         x, v, lab = split.get(i)
         heat, off, props = predict_full(model, x, device)
         v = np.asarray(v)
@@ -202,7 +203,10 @@ def main():
     ap.add_argument("--crop", type=int, default=0, help="ayar dosyasindaki kesit boyutunu degistirir")
     ap.add_argument("--base", type=int, default=0, help="agin temel kanal sayisi (varsayilan: ayar dosyasi)")
     ap.add_argument("--prop-weight", type=float, default=0.5, help="ozellik kaybinin agirligi")
+    ap.add_argument("--save-every", type=int, default=250,
+                    help="bu kadar adimda bir son.pt kaydedilir (dogrulamasiz); kapanirsa --resume ile en fazla bu kadar adim kaybolur")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--init", default="", help="agirliklari bu modelden baslat (ornegin onceki kosunun en_iyi.pt'si); --resume yoksa")
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 
@@ -237,6 +241,9 @@ def main():
         model.load_state_dict(s["model"]); opt.load_state_dict(s["opt"]); sched.load_state_dict(s["sched"])
         step, best = s["step"], s.get("best", -1.0)
         print(f"devam: adim {step}, en iyi puan {best:.4f}")
+    if a.init and step == 0:
+        model.load_state_dict(torch.load(a.init, map_location=device, weights_only=False)["model"])
+        print(f"agirliklar {a.init} dosyasindan yuklendi")
     (out / "config.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
     n_par = sum(p.numel() for p in model.parameters()) / 1e6
     names = class_names(cfg)
@@ -304,6 +311,11 @@ def main():
                 best = score
                 torch.save(dict(model=model.state_dict(), cfg=cfg, in_ch=in_ch, step=step, val=sm), out / "en_iyi.pt")
                 print(f"  en iyi model kaydedildi (ortalama F1 {best:.4f})", flush=True)
+        elif a.save_every and step % a.save_every == 0:
+            tmp = out / "son.pt.yaz"
+            torch.save(dict(model=model.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(), step=step,
+                            best=best, cfg=cfg, in_ch=in_ch), tmp)
+            tmp.replace(ck)
         if step >= a.steps:
             break
     log_f.close()

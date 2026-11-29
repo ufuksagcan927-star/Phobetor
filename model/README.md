@@ -88,41 +88,37 @@ etiketi değiştirilmez; ağa ne "yıldız" ne "yıldız değil" diye öğretili
 
 ## Hubble (PHAST) modu
 
-PHAST klasörünün dosya düzeni bu kod yazılırken bilinmiyordu; `configs/phast.json` içindeki katman ve
-sütun adları tahmin. Önce klasörü incele:
+`configs/phast.json`, `veri seti v2/phobetor_phast` düzenine göre ayarlı (`inspect_data.py` ile doğrulandı;
+parlak yıldızlarda ışık merkezi ile etiket farkı 0,06 pikselin altında):
 
-```
-python inspect_data.py "D:/veri seti v2/phobetor_phast" > phast_inceleme.txt
-```
+- Görüntü: her karo tek HDU'da `(2, 1024, 1024)` küp, `[F475W, F814W]`, e⁻/s. Bant tanımı `[HDU, düzlem]`: `[[0, 0], [0, 1]]`.
+- Bölüm: klasör adından değil `tiles.csv` içindeki `bolum` sütunundan (`split_table`).
+- Etiket: `labels/<ad>.parquet` (PHAST DOLPHOT kataloğu), `x, y` 0 tabanlı piksel.
+- Yıldız: `opt_gst & (f814w_snr >= 5)` (ekibin "iyi yıldız" kararı). Geri kalan katalog kaynakları (kırınım
+  çizgisi, doymuş kenar, galaksi, güvenilmez ölçüm ya da S/N < 5) yok sayılır.
 
-Çıktıdaki FITS katman adlarına (HDU) ve etiket sütunlarına göre `configs/phast.json` dosyasını düzelt:
-
-| Alan | Anlamı |
-|---|---|
-| `bands` | görüntü katmanları (ad ya da sıra numarası), örn. `["F475W", "F814W"]` ya da `[1, 2]` |
-| `noise` | gürültü katmanları (yoksa `null`, gürültü görüntüden tahmin edilir) |
-| `noise_kind` | `"rms"` (standart sapma) ya da `"weight"` (ters varyans) |
-| `image_glob`, `label_path` | görüntü ve etiket dosyalarının yolu; `{split}` = train/val/test, `{name}` = görüntü adı |
-| `x_col`, `y_col` | etiketteki piksel koordinatı sütunları (0'dan başlayan, x = sütun, y = satır) |
-| `positive` | yıldız sayılacak satırlar (pandas sorgusu), örn. `"f814w_gst == 1"` |
-| `ignore` | kayıpta yok sayılacak satırlar, örn. kalite bayrağı geçmeyen kaynaklar |
-| `mag_col` | parlaklık tablosu için sütun |
-
-Sonra ayarı dene; görüntünün ve etiketin okunduğunu, kaynakların görüntünün içine düştüğünü yazar:
+Birden fazla veri klasörü birlikte verilebilir (ilk tur karolar + sonradan indirilen şeritler); her görüntünün
+hangi klasörden geldiği önbellekte (`kok`) tutulur:
 
 ```
 python inspect_data.py "D:/veri seti v2/phobetor_phast" --config configs/phast.json
-```
-
-Doğruysa Euclid ile aynı üç komut:
-
-```
-python prepare.py --config configs/phast.json --data "D:/veri seti v2/phobetor_phast" --cache cache/phast
-python train.py --cache cache/phast --out runs/phast --steps 20000 --batch 16
+python prepare.py --config configs/phast.json --data "D:/veri seti v2/phobetor_phast" "D:/veri seti v2/phobetor_phast_ek" --cache cache/phast
+python train.py --cache cache/phast --out runs/phast --base 48 --crop 256 --batch 16 --steps 40000 --val-every 2000 --val-images 40 --workers 2
 python evaluate.py --cache cache/phast --run runs/phast
+python evaluate.py --cache cache/phast --run runs/phast --kok 0 --tag _ilk_tur --figures 0   (yalnız ilk klasörün test karoları)
 ```
+
+- `--save-every 250` (varsayılan): `son.pt` her 250 adımda kaydedilir; kesilirse `--resume` ile en fazla 250 adım kaybolur.
+- `--init <model.pt>`: ağırlıkları önceki bir modelden başlatır.
+- Karma hassasiyet destekleniyorsa bfloat16. float16'da bu ağ ~6.700. adımda taşıp NaN üretmişti.
+- Windows'ta sanal bellek küçükse `--workers 2` kullanın.
 
 PHAST çok kalabalık bir alan (karo başına on binlerce yıldız); eşleştirme yarıçapı bu yüzden 1,5 piksel.
+
+Sonuç (RTX 5050 8 GB, base 48, 1.092 eğitim karosu, ~36.000 adım; 234 test karosu, 9,9 milyon yıldız,
+eğitimde hiç görülmemiş gökyüzü şeritleri): duyarlılık %87,9, kesinlik %96,5 (yok sayılan kaynak üstündeki
+tespitler sayılmadan), **22 kadirden parlak yıldızlarda duyarlılık %98,3**. Parlaklığa göre: 20-21 %98,6,
+21-22 %98,3, 22-23 %96,6, 23-24 %92,6, 24-25 %88,5, 25-26 %84,3, 26-28 %77,4.
 
 ## Euclid çok sınıflı mod
 

@@ -87,15 +87,21 @@ def main():
     ap.add_argument("--run", required=True, help="egitim klasoru (en_iyi.pt burada)")
     ap.add_argument("--model", default="en_iyi.pt")
     ap.add_argument("--split", default="test")
+    ap.add_argument("--kok", type=int, default=-1,
+                    help="sadece prepare.py --data listesindeki bu siradaki klasorun goruntuleri (-1 = hepsi)")
+    ap.add_argument("--tag", default="", help="cikti dosya adlarina eklenir (ornegin _ilk_tur)")
     ap.add_argument("--figures", type=int, default=6, help="kaplama resmi cizilecek goruntu sayisi")
     a = ap.parse_args()
     run = Path(a.run)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, cfg, s = load_model(run / a.model, device)
     split = CacheSplit(a.cache, a.split)
+    if a.kok >= 0:
+        split.items = [i for i in split.items if int(i.get("kok", 0)) == a.kok]
+    prefix = a.split + a.tag
     thr = thresholds(run, cfg, s)
     stats = cfg.get("prop_stats", [])
-    res, sm, rb, pe = full_report(model, split, cfg, device, run, a.split, thr=thr, stats=stats)
+    res, sm, rb, pe = full_report(model, split, cfg, device, run, prefix, thr=thr, stats=stats)
     names = class_names(cfg)
     t = np.array([0.0] + thr, np.float32)
     per = []
@@ -108,15 +114,15 @@ def main():
             row[f"{n}_dogru"] = int((ok & (det[:, 3] == k) & (lab["cls"][np.maximum(m["tgt"], 0)] == k)).sum())
         row["katalogda_olmayan"] = int((keep & (m["tgt"] < 0) & ~m["ign"]).sum())
         per.append(row)
-    pd.DataFrame(per).to_csv(run / f"{a.split}_goruntu.csv", index=False)
-    out = dict(bolum=a.split, model=a.model, adim=s.get("step"), goruntu_sayisi=len(res), ozet=sm)
-    (run / f"{a.split}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
+    pd.DataFrame(per).to_csv(run / f"{prefix}_goruntu.csv", index=False)
+    out = dict(bolum=a.split, kok=a.kok, model=a.model, adim=s.get("step"), goruntu_sayisi=len(res), ozet=sm)
+    (run / f"{prefix}.json").write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(out, indent=1, ensure_ascii=False))
     print(rb.to_string(index=False))
     if len(pe):
         print(pe.to_string(index=False))
     if a.figures:
-        fd = run / f"{a.split}_goruntuler"
+        fd = run / f"{prefix}_goruntuler"
         fd.mkdir(exist_ok=True)
         for i in range(min(a.figures, len(res))):
             x, _, lab = split.get(i)
