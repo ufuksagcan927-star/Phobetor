@@ -20,6 +20,9 @@ from torch.utils.data import DataLoader, Dataset
 from common import class_names, decode, finalize_config, label_margin, make_targets, match, prop_errors, prop_stats, recall_by_mag, summarize
 from net import PhobetorNet, focal_loss, offset_loss, prop_loss
 
+# karma hassasiyet: destekleniyorsa bfloat16 (float16 buyuk degerlerde tasip NaN uretebiliyor)
+AMP_DTYPE = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
+
 
 # ----------------------------------------------------------------------------------------------
 # Veri
@@ -128,7 +131,7 @@ def predict_full(model, x, device, tile=1024, pad=32):
             ya, xa = max(0, y0 - pad), max(0, x0 - pad)
             yb, xb = min(H, y0 + step + pad), min(W, x0 + step + pad)
             t = torch.from_numpy(np.asarray(x[:, ya:yb, xa:xb], dtype=np.float32))[None].to(device)
-            with torch.autocast(device.type, enabled=device.type == "cuda"):
+            with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda"):
                 h, o, p = model(t)
             h = torch.sigmoid(h.float())[0].cpu().numpy()
             o = o.float()[0].cpu().numpy()
@@ -224,7 +227,8 @@ def main():
     warm = min(500, a.steps // 10)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda s: min(1.0, (s + 1) / max(warm, 1)) * (0.01 + 0.99 * 0.5 * (1 + math.cos(math.pi * min(s, a.steps) / a.steps))))
-    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda")
+    # bfloat16 float16 ile ayni hiz/bellek ama cok daha genis aralik: tasma (NaN) olmaz, olcekleyici gerekmez
+    scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda" and AMP_DTYPE == torch.float16)
     cw = torch.tensor(cfg["class_weights"], dtype=torch.float32, device=device)
     step, best = 0, -1.0
     ck = out / "son.pt"
@@ -249,17 +253,26 @@ def main():
     if step == 0:
         log.writerow(["adim", "kayip", "odak", "kayma", "ozellik", "lr", "sn", "puan"] +
                      [f"{n}_{m}" for n in names for m in ("f1", "kesinlik", "duyarlilik")])
-    t0, run = time.time(), []
+    t0, run, n_skip = time.time(), [], 0
     model.train()
     for batch in dl:
         img, hm, off, pos, wgt, pv, pm = (t.to(device, non_blocking=True) for t in batch)
-        with torch.autocast(device.type, enabled=device.type == "cuda"):
+        with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda"):
             logit, o, pp = model(img)
         lf = focal_loss(logit.float(), hm, pos, wgt, class_weights=cw)
         lo = offset_loss(o.float(), off, pos)
         lp = prop_loss(pp.float(), pv, pm, kinds) if pp is not None else torch.zeros((), device=device)
         loss = lf + lo + a.prop_weight * lp
         opt.zero_grad(set_to_none=True)
+        if not torch.isfinite(loss):
+            # bozuk adimi atla, agirliklar zarar gormesin
+            n_skip += 1
+            print(f"adim {step}: kayip sayi degil, atlandi (toplam {n_skip})", flush=True)
+            sched.step()
+            step += 1
+            if step >= a.steps:
+                break
+            continue
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
         torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
