@@ -41,7 +41,12 @@ thresholds chosen on the validation split.
 | **Wide-field** (v1) | DSS2 blue / red / near-IR plates, 8–60′ fields | OpenNGC (NGC, IC, addendum) | F1: galaxy 0.83, planetary nebula 0.67, globular cluster 0.51, emission nebula 0.29, open cluster 0.21; the rarer nebula classes are not learned yet |
 
 PHAST recall by magnitude: 20–21 mag 98.6%, 21–22 98.3%, 22–23 96.6%, 23–24 92.6%, 24–25 88.5%, 25–26 84.3%,
-26–28 77.4%.
+26–28 77.4%. Full test and validation summaries, recall-by-magnitude tables and training logs are in
+[`results/`](results).
+
+![PHAST test cutout, 10″ × 10″ of Andromeda's disk: left the Hubble image, right Phobetor's detections against the PHAST catalogue (703 stars found, 54 missed, 34 detections not in the catalogue)](docs/phast_ornek.png)
+*PHAST, a 200 × 200 pixel (10″ × 10″) cutout from a test strip: green = catalogue star found, yellow = catalogue star
+missed, red × = detection with no catalogue entry.*
 
 The wide-field mode is the one with room to grow. A cleaned v2 is planned: merge the nebula classes, take open
 clusters from Hunt & Reffert (2023), mask plate defects and handle fields with a missing band.
@@ -74,7 +79,9 @@ clusters from Hunt & Reffert (2023), mask plate defects and handle fields with a
 ```
 model/     training, evaluation and prediction (PyTorch); configs/ holds one file per mode
 data/      scripts that build the datasets from the archives (Euclid Q1, DSS2 + OpenNGC)
+data/phast/  PHAST: cuts tiles from the STScI mosaic with HTTP range requests and attaches the DOLPHOT catalogue
 export/    turns a checkpoint into ONNX for the browser, without PyTorch
+results/   test and validation summaries and training logs of the trained PHAST and wide-field models
 docs/      images used in this README
 ```
 

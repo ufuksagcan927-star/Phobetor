@@ -1,0 +1,218 @@
+{
+ "bolum": "test",
+ "kok": -1,
+ "model": "en_iyi.pt",
+ "adim": 13000,
+ "goruntu_sayisi": 415,
+ "ozet": {
+  "esik": {
+   "galaksi": 0.4678,
+   "acik_kume": 0.4678,
+   "kuresel_kume": 0.7241,
+   "gezegenimsi_bulutsu": 0.1574,
+   "salma_bulutsusu": 0.1827,
+   "yansima_bulutsusu": 0.2462,
+   "supernova_kalintisi": 0.108,
+   "bulutsu": 0.1859,
+   "kume_ve_bulutsu": 0.1217
+  },
+  "sinif": {
+   "galaksi": {
+    "sayi": 201,
+    "dogru": 165,
+    "yanlis": 33,
+    "kesinlik": 0.8333,
+    "duyarlilik": 0.8209,
+    "f1": 0.8271,
+    "bulundu_sinif_farketmez": 0.8209
+   },
+   "acik_kume": {
+    "sayi": 175,
+    "dogru": 36,
+    "yanlis": 140,
+    "kesinlik": 0.2045,
+    "duyarlilik": 0.2057,
+    "f1": 0.2051,
+    "bulundu_sinif_farketmez": 0.2914
+   },
+   "kuresel_kume": {
+    "sayi": 34,
+    "dogru": 18,
+    "yanlis": 18,
+    "kesinlik": 0.5,
+    "duyarlilik": 0.5294,
+    "f1": 0.5143,
+    "bulundu_sinif_farketmez": 0.8529
+   },
+   "gezegenimsi_bulutsu": {
+    "sayi": 31,
+    "dogru": 26,
+    "yanlis": 21,
+    "kesinlik": 0.5532,
+    "duyarlilik": 0.8387,
+    "f1": 0.6667,
+    "bulundu_sinif_farketmez": 0.8387
+   },
+   "salma_bulutsusu": {
+    "sayi": 42,
+    "dogru": 10,
+    "yanlis": 16,
+    "kesinlik": 0.3846,
+    "duyarlilik": 0.2381,
+    "f1": 0.2941,
+    "bulundu_sinif_farketmez": 0.2619
+   },
+   "yansima_bulutsusu": {
+    "sayi": 10,
+    "dogru": 0,
+    "yanlis": 3,
+    "kesinlik": 0.0,
+    "duyarlilik": 0.0,
+    "f1": 0.0,
+    "bulundu_sinif_farketmez": 0.3
+   },
+   "supernova_kalintisi": {
+    "sayi": 0,
+    "dogru": 0,
+    "yanlis": 0,
+    "kesinlik": 0.0,
+    "duyarlilik": 0.0,
+    "f1": 0.0,
+    "bulundu_sinif_farketmez": 0.0
+   },
+   "bulutsu": {
+    "sayi": 13,
+    "dogru": 0,
+    "yanlis": 1,
+    "kesinlik": 0.0,
+    "duyarlilik": 0.0,
+    "f1": 0.0,
+    "bulundu_sinif_farketmez": 0.2308
+   },
+   "kume_ve_bulutsu": {
+    "sayi": 12,
+    "dogru": 0,
+    "yanlis": 28,
+    "kesinlik": 0.0,
+    "duyarlilik": 0.0,
+    "f1": 0.0,
+    "bulundu_sinif_farketmez": 0.0833
+   }
+  },
+  "karisiklik": {
+   "galaksi": {
+    "galaksi": 165,
+    "acik_kume": 1,
+    "kuresel_kume": 10,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 1,
+    "yansima_bulutsusu": 2,
+    "supernova_kalintisi": 0,
+    "bulutsu": 1,
+    "kume_ve_bulutsu": 0
+   },
+   "acik_kume": {
+    "galaksi": 0,
+    "acik_kume": 36,
+    "kuresel_kume": 1,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 0,
+    "kume_ve_bulutsu": 0
+   },
+   "kuresel_kume": {
+    "galaksi": 0,
+    "acik_kume": 9,
+    "kuresel_kume": 18,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 0,
+    "kume_ve_bulutsu": 0
+   },
+   "gezegenimsi_bulutsu": {
+    "galaksi": 0,
+    "acik_kume": 2,
+    "kuresel_kume": 0,
+    "gezegenimsi_bulutsu": 26,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 0,
+    "kume_ve_bulutsu": 0
+   },
+   "salma_bulutsusu": {
+    "galaksi": 0,
+    "acik_kume": 0,
+    "kuresel_kume": 0,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 10,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 1,
+    "kume_ve_bulutsu": 1
+   },
+   "yansima_bulutsusu": {
+    "galaksi": 0,
+    "acik_kume": 0,
+    "kuresel_kume": 0,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 1,
+    "kume_ve_bulutsu": 0
+   },
+   "supernova_kalintisi": {
+    "galaksi": 0,
+    "acik_kume": 0,
+    "kuresel_kume": 0,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 0,
+    "kume_ve_bulutsu": 0
+   },
+   "bulutsu": {
+    "galaksi": 0,
+    "acik_kume": 0,
+    "kuresel_kume": 0,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 0,
+    "supernova_kalintisi": 0,
+    "bulutsu": 0,
+    "kume_ve_bulutsu": 0
+   },
+   "kume_ve_bulutsu": {
+    "galaksi": 0,
+    "acik_kume": 3,
+    "kuresel_kume": 0,
+    "gezegenimsi_bulutsu": 0,
+    "salma_bulutsusu": 0,
+    "yansima_bulutsusu": 1,
+    "supernova_kalintisi": 0,
+    "bulutsu": 0,
+    "kume_ve_bulutsu": 0
+   },
+   "bulunamadi": {
+    "galaksi": 36,
+    "acik_kume": 124,
+    "kuresel_kume": 5,
+    "gezegenimsi_bulutsu": 5,
+    "salma_bulutsusu": 31,
+    "yansima_bulutsusu": 7,
+    "supernova_kalintisi": 0,
+    "bulutsu": 10,
+    "kume_ve_bulutsu": 11
+   }
+  },
+  "sahte_tespit": 226,
+  "yok_sayilan_kaynak_ustunde": 1,
+  "f1_ort": 0.2786
+ }
+}

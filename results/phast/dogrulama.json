@@ -1,0 +1,30 @@
+{
+ "ozet": {
+  "esik": {
+   "yildiz": 0.4533
+  },
+  "sinif": {
+   "yildiz": {
+    "sayi": 9438779,
+    "dogru": 8340914,
+    "yanlis": 300377,
+    "kesinlik": 0.9652,
+    "duyarlilik": 0.8837,
+    "f1": 0.9227,
+    "bulundu_sinif_farketmez": 0.8837
+   }
+  },
+  "karisiklik": {
+   "yildiz": {
+    "yildiz": 8340914
+   },
+   "bulunamadi": {
+    "yildiz": 1097865
+   }
+  },
+  "sahte_tespit": 300377,
+  "yok_sayilan_kaynak_ustunde": 1092858,
+  "f1_ort": 0.9227
+ },
+ "adim": 28000
+}

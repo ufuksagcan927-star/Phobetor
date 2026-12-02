@@ -1,0 +1,34 @@
+{
+ "bolum": "test",
+ "kok": -1,
+ "model": "en_iyi.pt",
+ "adim": 28000,
+ "goruntu_sayisi": 234,
+ "ozet": {
+  "esik": {
+   "yildiz": 0.4533
+  },
+  "sinif": {
+   "yildiz": {
+    "sayi": 9919904,
+    "dogru": 8717409,
+    "yanlis": 318573,
+    "kesinlik": 0.9647,
+    "duyarlilik": 0.8788,
+    "f1": 0.9198,
+    "bulundu_sinif_farketmez": 0.8788
+   }
+  },
+  "karisiklik": {
+   "yildiz": {
+    "yildiz": 8717409
+   },
+   "bulunamadi": {
+    "yildiz": 1202495
+   }
+  },
+  "sahte_tespit": 318573,
+  "yok_sayilan_kaynak_ustunde": 1104497,
+  "f1_ort": 0.9198
+ }
+}
