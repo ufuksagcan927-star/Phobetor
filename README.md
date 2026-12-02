@@ -16,7 +16,7 @@
 LichSpec takes its names from the pulsar **Lich (PSR B1257+12)**, the first star found to host planets.
 **Phobetor** is its outermost planet, PSR B1257+12 c (0.46 AU, 98 days). Its siblings are
 [Poltergeist](https://github.com/ufuksagcan927-star/Poltergeist) (spectra → temperature, gravity, elements) and
-[Draugr](https://github.com/ufuksagcan927-star/Dragur) (explains the results in plain language).
+[Draugr](https://github.com/ufuksagcan927-star/Draugr) (explains the results in plain language).
 
 ## What it does
 
