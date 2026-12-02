@@ -112,9 +112,14 @@ Nothing is uploaded: the images stay in the visitor's browser.
 
 ## Trained models
 
-Each mode gets its own release in this repository (being added): the PyTorch checkpoint (`en_iyi.pt`) with its
-config and test results, and the ONNX file the site uses. Until then the ONNX files are in
-[LichSpec's `web/models/`](https://github.com/ufuksagcan927-star/LichSpec/tree/main/web/models).
+Each mode has its own release with the PyTorch checkpoint, its config and test results, and the ONNX file the
+site uses:
+
+| Mode | Release | Files |
+|---|---|---|
+| PHAST | [`phast-v2`](https://github.com/ufuksagcan927-star/Phobetor/releases/tag/phast-v2) | `phobetor_phast_v2.pt` (75 MB), `phobetor_phast.onnx` (37 MB) |
+| Wide-field | [`genis-v1`](https://github.com/ufuksagcan927-star/Phobetor/releases/tag/genis-v1) | `phobetor_genis_v1.pt` (34 MB), `phobetor_genis.onnx` (17 MB) |
+| Euclid, stars | [`euclid-v1`](https://github.com/ufuksagcan927-star/Phobetor/releases/tag/euclid-v1) | `phobetor_euclid.onnx` (9 MB) |
 
 ## Data and credits
 
