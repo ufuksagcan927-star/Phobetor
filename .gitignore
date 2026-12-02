@@ -1,0 +1,6 @@
+cache/
+runs/
+tahminler/
+__pycache__/
+*.pt
+*.onnx

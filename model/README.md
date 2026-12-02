@@ -62,7 +62,7 @@ derin alanlarında neredeyse yok; onlar için Samanyolu'na bakan geniş açılı
 ## Euclid modu
 
 Veri: `euclid_v1` klasörü (yaklaşık 3,7 GB). Proje kütüphanesinden indirilebilir ya da
-`phobetor/data/euclid_dataset.py` ile yeniden üretilebilir (aynı karolar, aynı sonuç).
+`data/euclid_dataset.py` ile yeniden üretilebilir (aynı karolar, aynı sonuç).
 
 ```
 python prepare.py --config configs/euclid.json --data "D:/veri seti v2/euclid_v1" --cache cache/euclid
@@ -124,7 +124,7 @@ tespitler sayılmadan), **22 kadirden parlak yıldızlarda duyarlılık %98,3**.
 
 Ek etiketler (galaksi özellikleri, kuasar uzaklığı) `euclid_v1` klasörüne bir kez eklenir; mevcut
 etiket dosyalarına dokunulmaz, yanlarına `etiketler_ek/` yazılır (62 karo, yaklaşık 1 saat indirme).
-Betik, veri setini üreten `phobetor/data/euclid_dataset.py` ile aynı klasörde çalışır. Hazır
+Betik, veri setini üreten `data/euclid_dataset.py` ile aynı klasörde çalışır. Hazır
 `etiketler_ek/` klasörü proje kütüphanesindeki `euclid_v1` içinde de var.
 
 ```
@@ -136,6 +136,25 @@ python evaluate.py --cache cache/euclid_cok --run runs/euclid_cok
 
 Galaxy Zoo biçim oyları Euclid kataloğunda yalnızca parlak galaksilerde var (kesit başına 1-2 galaksi);
 bu yüzden biçim tahmini az örnekle öğreniliyor ve ölçümü de az örneğe dayanıyor.
+
+## Geniş alan modu (DSS2 + OpenNGC)
+
+Amatör gökyüzü fotoğraflarına benzeyen geniş alanlarda (8-60 yay dakikası) galaksi, açık ve küresel küme,
+gezegenimsi bulutsu ve diğer bulutsuları bulur; nesnenin boyutunu ve basıklığını da tahmin eder.
+Veri `data/genis_alan_dataset.py` ile üretilir: DSS2 mavi / kırmızı / yakın kızılötesi plakları (IRSA Finder
+Chart), etiketler OpenNGC'den aynen (2.420 alan, 3.379 nesne; eğitim 1.542 / doğrulama 463 / test 415 alan).
+`data/genis_kontrol.py` veri setinin özet kontrol resimlerini çizer.
+
+```
+python ../data/genis_alan_dataset.py --ngc NGC.csv --addendum addendum.csv --out "D:/veri seti v2/genis_v1"
+python prepare.py --config configs/genis_alan.json --data "D:/veri seti v2/genis_v1" --cache cache/genis
+python train.py --cache cache/genis --out runs/genis --steps 20000 --batch 16 --crop 384 --val-every 1000 --val-images 0
+python evaluate.py --cache cache/genis --run runs/genis --figures 16
+```
+
+İlk sürümün (v1, 13.000 adım, base 32) test F1 değerleri: galaksi 0,83, gezegenimsi bulutsu 0,67, küresel
+küme 0,51, salma bulutsusu 0,29, açık küme 0,21; seyrek bulutsu sınıfları henüz öğrenilmedi. Temizlenmiş v2
+planlanıyor (bulutsu sınıflarını birleştirme, açık kümelerde Hunt & Reffert 2023, plak hatalarını maskeleme).
 
 ## Yeni görüntüde nesne bulma
 
