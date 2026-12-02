@@ -1,0 +1,23 @@
+{
+ "_aciklama": "PHAST (Hubble ACS/WFC, Andromeda guney diski), 'veri seti v2/phobetor_phast' duzeni (inspect_data.py ile dogrulandi). Karo = tek HDU'da (2,1024,1024) kup [F475W, F814W], e-/s; bolum tiles.csv 'bolum' sutununda; etiket labels/<ad>.parquet (PHAST DOLPHOT katalogu). x, y 0 tabanli piksel (x = sutun, y = satir). Yildiz = ekibin iyi yildiz karari (opt_gst) ve F814W S/N >= 5 (ilk Phobetor PHAST modeliyle ayni tanim). Geri kalan katalog kaynaklari (opt_gst = False: kirinim cizgisi, doymus kenar, galaksi, guvenilmez olcum; ya da S/N < 5) yok sayilir.",
+ "bands": [[0, 0], [0, 1]],
+ "noise": null,
+ "noise_kind": "rms",
+ "flag_hdu": null,
+ "flag_mask": 0,
+ "split_table": {"file": "tiles.csv", "name": "ad", "split": "bolum", "image_path": "tiles/{name}.fits.gz"},
+ "label_path": "labels/{name}.parquet",
+ "x_col": "x",
+ "y_col": "y",
+ "mag_col": "f814w_vega",
+ "positive": "opt_gst & (f814w_snr >= 5)",
+ "ignore": "~opt_gst | (f814w_snr < 5)",
+ "stretch": 3.0,
+ "heatmap_sigma_px": 1.0,
+ "match_radius_px": 1.5,
+ "ignore_radius_px": 2.0,
+ "crop": 256,
+ "pos_crop_prob": 0.3,
+ "mag_bins": [14, 20, 21, 22, 23, 24, 25, 26, 28],
+ "base_channels": 32
+}
