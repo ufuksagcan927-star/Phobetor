@@ -22,6 +22,7 @@ from net import PhobetorNet, focal_loss, offset_loss, prop_loss
 
 # karma hassasiyet: destekleniyorsa bfloat16 (float16 buyuk degerlerde tasip NaN uretebiliyor)
 AMP_DTYPE = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
+AMP = {"acik": True}   # float16 tasarsa egitim sirasinda kapatilir (dogrulama da float32'ye gecer)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -110,6 +111,12 @@ class Patches(Dataset):
         sub = {k2: lab[k2][m] for k2 in ("x", "y", "cls", "mag", "props", "size")}
         sub["x"] = sub["x"] - x0
         sub["y"] = sub["y"] - y0
+        bd = float(cfg.get("band_dropout", 0.0))
+        if self.aug and bd > 0 and rng.random() < bd:
+            # eksik bant benzetimi: gercek veride de bazi bolgelerde bir plak yok (o kanal sifir gelir)
+            have = [b for b in range(img.shape[0]) if np.any(img[b] != 0)]
+            if len(have) > 1:
+                img[have[int(rng.integers(len(have)))]] = 0.0
         if self.aug:
             img, val, sub = augment(img, val, sub, int(rng.integers(4)), bool(rng.random() < 0.5), c)
         t = make_targets(sub, c, c, cfg, valid=val, stats=self.stats)
@@ -131,7 +138,7 @@ def predict_full(model, x, device, tile=1024, pad=32):
             ya, xa = max(0, y0 - pad), max(0, x0 - pad)
             yb, xb = min(H, y0 + step + pad), min(W, x0 + step + pad)
             t = torch.from_numpy(np.asarray(x[:, ya:yb, xa:xb], dtype=np.float32))[None].to(device)
-            with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda"):
+            with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda" and AMP["acik"]):
                 h, o, p = model(t)
             h = torch.sigmoid(h.float())[0].cpu().numpy()
             o = o.float()[0].cpu().numpy()
@@ -208,6 +215,9 @@ def main():
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--init", default="", help="agirliklari bu modelden baslat (ornegin onceki kosunun en_iyi.pt'si); --resume yoksa")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--sure-saat", type=float, default=0.0,
+                    help="egitim icin en fazla bu kadar saat (ornegin Kaggle'in 12 saatlik siniri): ilk adimlarin hizina "
+                         "gore toplam adim sayisi kisaltilir, ogrenme hizi takvimi de buna uyar")
     a = ap.parse_args()
 
     torch.manual_seed(a.seed)
@@ -261,10 +271,11 @@ def main():
         log.writerow(["adim", "kayip", "odak", "kayma", "ozellik", "lr", "sn", "puan"] +
                      [f"{n}_{m}" for n in names for m in ("f1", "kesinlik", "duyarlilik")])
     t0, run, n_skip = time.time(), [], 0
+    step0, t_rate = step, None
     model.train()
     for batch in dl:
         img, hm, off, pos, wgt, pv, pm = (t.to(device, non_blocking=True) for t in batch)
-        with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda"):
+        with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda" and AMP["acik"]):
             logit, o, pp = model(img)
         lf = focal_loss(logit.float(), hm, pos, wgt, class_weights=cw)
         lo = offset_loss(o.float(), off, pos)
@@ -275,6 +286,10 @@ def main():
             # bozuk adimi atla, agirliklar zarar gormesin
             n_skip += 1
             print(f"adim {step}: kayip sayi degil, atlandi (toplam {n_skip})", flush=True)
+            if AMP["acik"] and device.type == "cuda" and AMP_DTYPE == torch.float16 and n_skip >= 20:
+                # float16 tasiyor (bfloat16 olmayan ekran kartlari, ornegin T4 / P100): tam hassasiyete gec
+                AMP["acik"] = False
+                print("float16 karma hassasiyet kapatildi, float32 ile devam", flush=True)
             sched.step()
             step += 1
             if step >= a.steps:
@@ -288,6 +303,14 @@ def main():
         sched.step()
         step += 1
         run.append((loss.item(), lf.item(), lo.item(), float(lp)))
+        if a.sure_saat and step - step0 == 300:
+            # hiz olcumu (dogrulama payi %15): sure yetmiyorsa toplam adimi kisalt; takvim a.steps'i her adimda okur
+            per = (time.time() - t0) / 300
+            fit = int((a.sure_saat * 3600 - (time.time() - t0)) / (per * 1.15)) + step
+            fit = max(step + a.val_every, fit // a.val_every * a.val_every)
+            if fit < a.steps:
+                print(f"sure siniri {a.sure_saat} saat: adim basina {per:.2f} s, toplam adim {a.steps} -> {fit}", flush=True)
+                a.steps = fit
         if step % 50 == 0:
             m = np.mean(run[-50:], 0)
             print(f"adim {step}/{a.steps} kayip {m[0]:.4f} (odak {m[1]:.4f}, kayma {m[2]:.4f}, ozellik {m[3]:.4f}) "
@@ -317,6 +340,9 @@ def main():
                             best=best, cfg=cfg, in_ch=in_ch), tmp)
             tmp.replace(ck)
         if step >= a.steps:
+            break
+        if a.sure_saat and time.time() - t0 > a.sure_saat * 3600 * 1.08:
+            print("sure siniri asildi, egitim durduruluyor", flush=True)
             break
     log_f.close()
     # son: en iyi modelle tum dogrulama bolumu; esikler burada secilir

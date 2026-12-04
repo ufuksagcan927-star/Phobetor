@@ -45,6 +45,7 @@ DEFAULTS = dict(
     pos_crop_prob=0.5,          # kesitlerin bu kadari rastgele bir yildizin cevresinden alinir
     mag_bins=[16, 18, 20, 22, 23, 24, 25, 26, 28],
     base_channels=32,
+    band_dropout=0.0,           # egitimde kesitlerin bu kadarinda rastgele bir bant sifirlanir (eksik plak benzetimi)
 )
 
 
@@ -88,7 +89,9 @@ def read_image(fits_path, cfg):
     with fits.open(fits_path, memmap=False) as h:
         sci = [_band(h, b) for b in cfg["bands"]]
         noise = [_band(h, b) for b in cfg["noise"]] if cfg.get("noise") else None
-        flag = np.asarray(_hdu(h, cfg["flag_hdu"]).data).astype(np.int64) if cfg.get("flag_hdu") else None
+        fk = cfg.get("flag_hdu")
+        has_flag = fk is not None and (not isinstance(fk, str) or fk in h)   # yeni goruntude bayrak katmani olmayabilir
+        flag = np.asarray(_hdu(h, fk).data).astype(np.int64) if has_flag else None
     return normalize(sci, noise, flag, cfg)
 
 
