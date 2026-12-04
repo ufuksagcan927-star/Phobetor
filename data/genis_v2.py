@@ -142,6 +142,10 @@ def cmd_hr(a):
     d = t.to_pandas()
     print(f"{HR_CATALOG}: {len(d)} kume; sutunlar: {list(d.columns)}")
     d.to_csv(a.out, index=False)
+    h = load_hr(a.out)   # sutunlar okunamiyorsa burada hata verir (uzun indirmeden once)
+    print(f"okundu: {len(h)} kume, turler {h.hr_tur.value_counts().to_dict()}, ornek:\n{h.head(3).to_string()}")
+    if len(h) < 1000 or not h.hr_tur.eq("o").any():
+        raise SystemExit("Hunt & Reffert tablosu beklenenden farkli")
 
 
 def load_hr(path):
