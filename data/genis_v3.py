@@ -178,6 +178,9 @@ def cmd_indir(a):
     cat = V2.load_catalog(a.ngc, a.addendum)   # make_field'in v1 bicimi etiketleri icin; v3 etiketleri ayrica yazilir
     t["Name"] = t.alan_ad.str[3:]
     rows, errs = [], []
+    idx = out / "index_yeni.csv"
+    if idx.exists():  # yarida kalan indirmeden devam: onceki satirlar korunur, inmis alanlar atlanir
+        rows = pd.read_csv(idx).to_dict("records")
     with ThreadPoolExecutor(a.workers) as ex:
         futs = [ex.submit(G.make_field, r, cat, out, a.seed) for _, r in t.iterrows()]
         for i, f in enumerate(futs):
@@ -190,8 +193,8 @@ def cmd_indir(a):
             (errs if "hata" in res else rows).append(res)
             if (i + 1) % 100 == 0:
                 print(f"[{i + 1}/{len(futs)}] {len(errs)} hata", flush=True)
-                pd.DataFrame(rows).to_csv(out / "index_yeni.csv", index=False)
-    pd.DataFrame(rows).to_csv(out / "index_yeni.csv", index=False)
+                pd.DataFrame(rows).drop_duplicates("ad", keep="last").to_csv(idx, index=False)
+    pd.DataFrame(rows).drop_duplicates("ad", keep="last").to_csv(idx, index=False)
     if errs:
         pd.DataFrame(errs).to_csv(out / "hatalar.csv", index=False)
     print(f"{len(rows)} alan, {len(errs)} hata")
