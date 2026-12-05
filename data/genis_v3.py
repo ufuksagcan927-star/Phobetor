@@ -173,7 +173,8 @@ def cmd_hedef(a):
 def cmd_indir(a):
     import genis_alan_dataset as G
     out = Path(a.out)
-    t = pd.read_csv(out / "yeni_hedefler.csv")
+    out.mkdir(parents=True, exist_ok=True)
+    t = pd.read_csv(a.hedefler or out / "yeni_hedefler.csv")
     cat = V2.load_catalog(a.ngc, a.addendum)   # make_field'in v1 bicimi etiketleri icin; v3 etiketleri ayrica yazilir
     t["Name"] = t.alan_ad.str[3:]
     rows, errs = [], []
@@ -196,12 +197,28 @@ def cmd_indir(a):
     print(f"{len(rows)} alan, {len(errs)} hata")
 
 
-def xsc_rows(path, cat_gal):
-    """2MASS XSC -> galaksi / yok say. cat_gal: OpenNGC galaksileri (ayni galaksiyi iki kez yazmamak ve buyuk
-    galaksilerin icindeki parcalari yok saymak icin)."""
-    if not Path(path).exists():
+_XSC = {}
+
+
+def _xsc_table(path, alan):
+    """--xsc: alan basina CSV klasoru ya da hepsini tutan tek parquet (data/katalog_v3/xsc_tum.parquet)."""
+    p = Path(path)
+    if p.suffix == ".parquet":
+        if str(p) not in _XSC:
+            t = pd.read_parquet(p)
+            t["cc_flg"] = t.cc_flg.astype(str).replace("nan", np.nan)
+            _XSC[str(p)] = dict(tuple(t.groupby("alan")))
+        return _XSC[str(p)].get(alan, pd.DataFrame(columns=["designation", "ra", "dec", "glat", "r_ext", "k_m_ext",
+                                                            "sup_ba", "sup_phi", "cc_flg", "g_score"]))
+    q = p / f"{alan}.csv"
+    return pd.read_csv(q, dtype={"cc_flg": str}) if q.exists() else None
+
+
+def xsc_rows(path, alan):
+    """2MASS XSC -> galaksi / yok say."""
+    d = _xsc_table(path, alan)
+    if d is None:
         return None
-    d = pd.read_csv(path, dtype={"cc_flg": str})
     if not len(d):
         return d.assign(Name=[], sinif=[], Type=[], kaynak=[], MajAx=[], MinAx=[], pa=[])
     good = ((d.glat.abs() > 10) & (d.k_m_ext <= 13.0) & (d.g_score < 1.4) & d.cc_flg.fillna("0").isin(["0"])
@@ -229,7 +246,7 @@ def label_field(job):
         np.abs(((table.ra - cra + 180) % 360) - 180) * np.cos(np.radians(cdec)) < rad + 1.5)
     t = table[near].copy()
     g = None
-    xs = xsc_rows(xsc_path, None)
+    xs = xsc_rows(xsc_path, Path(img).stem)
     if xs is not None and len(xs):
         # OpenNGC / diger galaksi etiketiyle ayni (20" ya da 0.3 x boyut icinde) olan XSC kaydi atilir;
         # buyuk bir galaksinin (OpenNGC) elipsi icine dusen XSC parcasi yok sayilir
@@ -273,7 +290,7 @@ def cmd_etiket(a):
             if p.exists():
                 d = pd.read_csv(p)
                 tgt.update(dict(zip(d.ad, d.hedef)))
-    jobs = [(p, table, Path(a.xsc) / f"{p.stem}.csv", tgt.get(p.stem, p.stem[3:])) for p in imgs]
+    jobs = [(p, table, a.xsc, tgt.get(p.stem, p.stem[3:])) for p in imgs]
     res = []
     with ProcessPoolExecutor(a.workers) as ex:
         for i, L in enumerate(ex.map(label_field, jobs, chunksize=8)):
@@ -316,6 +333,7 @@ def main():
     i = sub.add_parser("indir")
     for k in ("--out", "--ngc", "--addendum"):
         i.add_argument(k, required=True)
+    i.add_argument("--hedefler", default="", help="hazir hedef listesi (data/katalog_v3/yeni_hedefler.csv); verilmezse out icindeki")
     i.add_argument("--workers", type=int, default=12)
     i.add_argument("--seed", type=int, default=7)
     e = sub.add_parser("etiket")
