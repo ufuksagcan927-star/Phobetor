@@ -421,7 +421,8 @@ def _pool(results):
     dets, tcls, ign, ntrue, tmag, hit_score, hit_cls, tprops = [], [], [], [], [], [], [], []
     for det, m, lab in results:
         dets.append(det)
-        tc = np.where(m["tgt"] >= 0, lab["cls"][np.maximum(m["tgt"], 0)], 0)
+        # etiketi olmayan goruntude (lab["cls"] bos) tgt hep -1: dizinleme hata vermesin
+        tc = np.where(m["tgt"] >= 0, lab["cls"][np.maximum(m["tgt"], 0)], 0) if len(lab["cls"]) else np.zeros(len(m["tgt"]), np.int64)
         tcls.append(tc)
         ign.append(m["ign"])
         p = np.nonzero(lab["cls"] > 0)[0]
@@ -434,7 +435,10 @@ def _pool(results):
         hc[m["tgt"][ok]] = det[ok, 3].astype(np.int64)
         hit_score.append(hs[p])
         hit_cls.append(hc[p])
-        tprops.append(lab["props"][np.maximum(m["tgt"], 0)])
+        if len(lab["cls"]):
+            tprops.append(lab["props"][np.maximum(m["tgt"], 0)])
+        else:
+            tprops.append(np.full((len(m["tgt"]),) + lab["props"].shape[1:], np.nan, lab["props"].dtype))
     cat = lambda a, dt=None: np.concatenate(a) if a else np.zeros(0, dt)  # noqa: E731
     return dict(det=cat(dets) if dets else np.zeros((0, 4)), tcls=cat(tcls), ign=cat(ign), ntrue=cat(ntrue),
                 tmag=cat(tmag), hit_score=cat(hit_score), hit_cls=cat(hit_cls),

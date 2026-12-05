@@ -111,7 +111,8 @@ def main():
         for k, n in enumerate(names, start=1):
             row[f"{n}_sayi"] = int((lab["cls"] == k).sum())
             ok = keep & (m["tgt"] >= 0)
-            row[f"{n}_dogru"] = int((ok & (det[:, 3] == k) & (lab["cls"][np.maximum(m["tgt"], 0)] == k)).sum())
+            tc = lab["cls"][np.maximum(m["tgt"], 0)] if len(lab["cls"]) else np.zeros(len(m["tgt"]), np.int64)
+            row[f"{n}_dogru"] = int((ok & (det[:, 3] == k) & (tc == k)).sum())
         row["katalogda_olmayan"] = int((keep & (m["tgt"] < 0) & ~m["ign"]).sum())
         per.append(row)
     pd.DataFrame(per).to_csv(run / f"{prefix}_goruntu.csv", index=False)
