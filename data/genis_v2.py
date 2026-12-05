@@ -137,7 +137,8 @@ def _col(d, *names):
 
 def cmd_hr(a):
     from astroquery.vizier import Vizier
-    v = Vizier(columns=["**"], row_limit=-1)
+    # CDS Strasbourg (vizier.cds.unistra.fr) 404 donduruyordu; ayni katalog CfA aynasindan alinir
+    v = Vizier(columns=["**"], row_limit=-1, vizier_server="vizier.cfa.harvard.edu")
     t = v.get_catalogs(HR_CATALOG)[0]
     d = t.to_pandas()
     print(f"{HR_CATALOG}: {len(d)} kume; sutunlar: {list(d.columns)}")
@@ -178,9 +179,13 @@ def match_open_clusters(cat, hr):
     Donus: cat'e hr_ad, hr_tur, hr_ra, hr_dec, hr_r50_yaydk sutunlari eklenmis kopya."""
     from astropy import units as u
     from astropy.coordinates import SkyCoord
+    # once kumenin kendi adi, sonra diger adlari: "NGC 2168" baska bir kumenin diger adlari arasinda da
+    # gecebiliyor (ornegin Kharchenko_1), kendi adini tasiyan kume oncelikli
     names = {}
     for i, r in hr.iterrows():
-        for n in re.split(r"[,;]", str(r.hr_tum_adlar)) + [r.hr_ad]:
+        names.setdefault(norm_name(r.hr_ad), i)
+    for i, r in hr.iterrows():
+        for n in re.split(r"[,;]", str(r.hr_tum_adlar)):
             if n.strip():
                 names.setdefault(norm_name(n), i)
     cat = cat.copy()
@@ -194,10 +199,14 @@ def match_open_clusters(cat, hr):
         r = cat.loc[i]
         j = names.get(norm_name(r.Name))
         how = "ad"
-        if j is None:  # konumla: kume yaricapi ya da OpenNGC boyutunun yarisi (en az 3 yay dakikasi) icinde en yakin
+        if j is None:
+            # konumla: OpenNGC boyutunun yarisi (en az 3 yay dakikasi) icinde en yakin, boyutu da benzer olan kume.
+            # (Eski surum Hunt & Reffert kumesinin kendi yaricapini kullaniyordu: derecelerce genis hareketli
+            # gruplar icindeki her NGC kumesini "eslesti" sayip yok sayiyor ya da kumeyi 3 dereceye tasiyordu.)
             sep = SkyCoord(r.ra * u.deg, r.dec * u.deg).separation(hc).arcmin
-            lim = np.maximum(3.0, np.maximum(60 * hr.r50_derece.values, 0.5 * (r.MajAx if np.isfinite(r.MajAx) else 0)))
-            ok = np.nonzero(sep <= lim)[0]
+            maj = r.MajAx if np.isfinite(r.MajAx) and r.MajAx > 0 else 5.0
+            cap = 120.0 * hr.r50_derece.values
+            ok = np.nonzero((sep <= max(3.0, 0.5 * maj)) & (cap <= 4.0 * max(maj, 5.0)) & (cap >= 0.25 * maj))[0]
             j = hr.index[ok[np.argmin(sep[ok])]] if len(ok) else None
             how = "konum"
         if j is None:

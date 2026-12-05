@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Phobetor genis alan v2: Kaggle'da (GPU + internet acik) bastan sona egitim.
 # Notebook'taki tek hucre:
-#   !git clone -q -b claude/project-thread-6yub47 https://github.com/ufuksagcan927-star/Phobetor && bash Phobetor/kaggle/genis_v2.sh
+#   !git clone -q -b main https://github.com/ufuksagcan927-star/Phobetor && bash Phobetor/kaggle/genis_v2.sh
 # Ciktilar /kaggle/working/cikti altinda: en_iyi.pt, ONNX, test / dogrulama sonuclari, egitim kaydi, etiket ozetleri.
 set -euo pipefail
 KOK="$(cd "$(dirname "$0")/.." && pwd)"

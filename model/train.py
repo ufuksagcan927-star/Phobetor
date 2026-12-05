@@ -138,8 +138,9 @@ def predict_full(model, x, device, tile=1024, pad=32):
             ya, xa = max(0, y0 - pad), max(0, x0 - pad)
             yb, xb = min(H, y0 + step + pad), min(W, x0 + step + pad)
             t = torch.from_numpy(np.asarray(x[:, ya:yb, xa:xb], dtype=np.float32))[None].to(device)
-            with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda" and AMP["acik"]):
-                h, o, p = model(t)
+            # tahmin her zaman float32: bfloat16 cikislar kaba adimli (8 bit) oldugu icin isi haritasinda duz tepeler
+            # olusuyor, 3x3 tepe bulma ayni nesneye onlarca tespit yaziyordu (genis_v2 testinde 271 sahte tespitin cogu)
+            h, o, p = model(t)
             h = torch.sigmoid(h.float())[0].cpu().numpy()
             o = o.float()[0].cpu().numpy()
             p = p.float()[0].cpu().numpy() if p is not None else np.zeros((0,) + h.shape[1:], np.float32)
