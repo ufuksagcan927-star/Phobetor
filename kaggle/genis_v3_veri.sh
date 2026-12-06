@@ -11,16 +11,17 @@ mkdir -p "$V"
 exec > >(tee -a "$W/veri_kayit.txt") 2>&1
 echo "== $(date -u) kod: $(git -C "$K" rev-parse --short HEAD), $(nproc) cekirdek"
 pip install -q astroquery reproject 2>&1 | tail -1 || true
+export PYTHONUNBUFFERED=1
 curl -fsSL https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/NGC.csv -o $V/NGC.csv
 curl -fsSL https://raw.githubusercontent.com/mattiaverga/OpenNGC/master/database_files/addendum.csv -o $V/addendum.csv
 echo "== v2 alanlari (2.420)"
-python -W ignore $K/data/genis_alan_dataset.py --ngc $V/NGC.csv --addendum $V/addendum.csv --out $V/genis_v2 --workers 12 2>&1 | grep -v -i warning || true
+python -W ignore $K/data/genis_alan_dataset.py --ngc $V/NGC.csv --addendum $V/addendum.csv --out $V/genis_v2 --workers 12 2>&1 | grep --line-buffered -v -i warning || true
 python -W ignore $K/data/genis_v2.py kusur --data $V/genis_v2 --workers 4 | tail -2
 echo "== v3 nesne tablosu ve yeni alanlar (1.908)"
 python -W ignore $K/data/genis_v3.py hedef --kat $KAT --ngc $V/NGC.csv --addendum $V/addendum.csv --hr $KAT/hr24.csv \
   --wise $KAT/wisehii.csv --out $V/v3 --eski-index $V/genis_v2/index.csv | tail -3
 python -W ignore $K/data/genis_v3.py indir --out $V/v3 --ngc $V/NGC.csv --addendum $V/addendum.csv \
-  --hedefler $KAT/yeni_hedefler.csv --workers 12 2>&1 | grep -v -i warning || true
+  --hedefler $KAT/yeni_hedefler.csv --workers 12 2>&1 | grep --line-buffered -v -i warning || true
 python -W ignore $K/data/genis_v2.py kusur --data $V/v3 --workers 4 | tail -2
 echo "== v3 etiketleri"
 python -W ignore $K/data/genis_v3.py etiket --out $V/v3 --alanlar $V/genis_v2 $V/v3 --xsc $KAT/xsc_tum.parquet --workers 4 | tail -15
