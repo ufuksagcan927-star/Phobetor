@@ -16,10 +16,10 @@ nvidia-smi --query-gpu=name,memory.total --format=csv || true
 pip install -q onnx 2>&1 | tail -1 || true
 
 echo "== 1/4 veri"
-V=""
-for d in /kaggle/input/*/veri /kaggle/input/*/*/veri; do [ -d "$d/genis_v2" ] && { V="$d"; break; }; done
+# girdi klasor yapisi Kaggle surumune gore degisebilir (/kaggle/input/<ad>/ ya da /kaggle/input/notebooks/<kul>/<ad>/)
+V=$(find -L /kaggle/input -maxdepth 5 -type d -name genis_v2 2>/dev/null | head -1 || true); [ -n "$V" ] && V=$(dirname "$V")
 if [ -z "$V" ]; then
-  TAR=$(ls /kaggle/input/*/veri_v3.tar /kaggle/input/*/*/veri_v3.tar 2>/dev/null | head -1 || true)
+  TAR=$(find -L /kaggle/input -maxdepth 5 -name veri_v3.tar 2>/dev/null | head -1 || true)
   [ -n "$TAR" ] || { echo "veri seti bulunamadi: phobetor-genis-v3 girdisini ekle"; exit 1; }
   tar -C "$T" -xf "$TAR"; V="$T/veri"
 fi
@@ -31,7 +31,7 @@ python -W ignore prepare.py --config configs/genis_alan_v3.json --data "$V/genis
 
 echo "== 3/4 egitim"
 mkdir -p "$W/genis_v3"
-ONCEKI=$(ls /kaggle/input/*/genis_v3/son.pt /kaggle/input/*/*/genis_v3/son.pt 2>/dev/null | head -1 || true)
+ONCEKI=$(find -L /kaggle/input -maxdepth 6 -path "*genis_v3/son.pt" 2>/dev/null | head -1 || true)
 R=""
 if [ -n "$ONCEKI" ]; then cp "$ONCEKI" "$W/genis_v3/son.pt"; R="--resume"; echo "onceki kosudan devam: $ONCEKI"; fi
 python train.py --cache "$T/cache" --out "$W/genis_v3" --steps "$ADIM" --batch 16 --crop 384 \
