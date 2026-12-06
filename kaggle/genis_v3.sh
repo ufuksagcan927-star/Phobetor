@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phobetor genis alan v3: Kaggle'da (GPU P100 + internet acik) egitim, test ve ONNX.
+# Phobetor genis alan v3: Kaggle'da (GPU T4 x2 ya da P100 + internet acik) egitim, test ve ONNX.
 # Girdi: "phobetor-genis-v3" veri seti (colab/kaggle_yukle.ipynb ile Drive'dan yuklenir: veri_v3.tar ya da acilmis veri/).
 # Istege bagli girdi: onceki kosunun ciktisi (genis_v3/son.pt) -> kaldigi yerden devam eder (Colab ciktisi da olur).
 # Notebook'taki tek hucre:
