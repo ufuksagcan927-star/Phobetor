@@ -274,10 +274,14 @@ def main():
     t0, run, n_skip = time.time(), [], 0
     step0, t_rate = step, None
     model.train()
+    # birden fazla ekran karti varsa (ornegin Kaggle 2xT4) toplu ikiye bolunur; kayit ve dogrulama tek kopyayla yapilir
+    fwd = torch.nn.DataParallel(model) if device.type == "cuda" and torch.cuda.device_count() > 1 else model
+    if fwd is not model:
+        print(f"{torch.cuda.device_count()} ekran karti birlikte kullaniliyor", flush=True)
     for batch in dl:
         img, hm, off, pos, wgt, pv, pm = (t.to(device, non_blocking=True) for t in batch)
         with torch.autocast(device.type, dtype=AMP_DTYPE, enabled=device.type == "cuda" and AMP["acik"]):
-            logit, o, pp = model(img)
+            logit, o, pp = fwd(img)
         lf = focal_loss(logit.float(), hm, pos, wgt, class_weights=cw)
         lo = offset_loss(o.float(), off, pos)
         lp = prop_loss(pp.float(), pv, pm, kinds) if pp is not None else torch.zeros((), device=device)
