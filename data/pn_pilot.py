@@ -268,6 +268,8 @@ def etiket(a):
                 if tsnr >= a.tepe_esik:
                     x, y, kayma = xt, yt, float(np.hypot(xt - x0, yt - y0) * PIX)
                 sn = gorunurluk(ex[None], x, y, r)[0]
+                if not np.isfinite(sn):  # doymus/parlak cekirdek: Ha bandinin kendisine bak
+                    sn = gorunurluk(img[0:1], x, y, r)[0]
             else:  # PS1: Halpha yok, r bandi (yildiz karisabilir; guven dusuk)
                 sn = gorunurluk(img[1:2], x, y, r)[0]
             bi, bj = int(np.clip(y // 32, 0, kus.shape[0] - 1)), int(np.clip(x // 32, 0, kus.shape[1] - 1))
@@ -278,7 +280,7 @@ def etiket(a):
                              "kusurlu": bool(kus[bi, bj]),
                              "kenar": not (r < x < NPIX - r and r < y < NPIX - r)})
     e = pd.DataFrame(satirlar)
-    e["katman"] = np.where(e.snr >= a.esik_a, "A", np.where(e.snr >= a.esik_b, "B", "C"))
+    e["katman"] = np.where(e.snr >= a.esik_a, "A", np.where((e.snr >= a.esik_b) | e.snr.isna(), "B", "C"))
     e.loc[(e.kenar | e.kusurlu) & (e.katman == "A"), "katman"] = "B"  # kenardan tasan / kusurlu blok: yoksay
     e.loc[~e.ha_puani & (e.katman == "A"), "katman"] = "B"  # Halpha'siz PS1 etiketi dogrulanamaz: yoksay
     e["b_nedeni"] = np.where(e.katman != "B", "", np.where(e.snr < a.esik_a, "snr",
@@ -375,7 +377,7 @@ def main():
     p.add_argument("--esik-a", type=float, default=5.0)
     p.add_argument("--esik-b", type=float, default=2.0)
     p.add_argument("--tohum", type=int, default=0)
-    p.add_argument("--konum-ara", type=float, default=15.0, help="katalog konumu duzeltme yaricapi (\")")
+    p.add_argument("--konum-ara", type=float, default=20.0, help="katalog konumu duzeltme yaricapi (\")")
     p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
     a = p.parse_args()
     for ad in (["hedef", "indir", "etiket", "onizle"] if a.adim == "hepsi" else [a.adim]):
