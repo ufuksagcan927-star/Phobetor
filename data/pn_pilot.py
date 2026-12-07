@@ -210,10 +210,17 @@ def kusur_haritasi(img, blok=32, kat=6.0):
     for k in img.astype(np.float32):
         b = k[:n * blok, :n * blok].reshape(n, blok, n, blok).swapaxes(1, 2).reshape(n, n, -1)
         nanf = ~np.isfinite(b).all(-1)
-        med = np.nanmedian(b, -1); sd = np.nanstd(b, -1)
+        # arka plan seviyesi: bloğun 20. yuzdeligi (parlak PN/yildiz ust kuyrugu etkiler, alt seviyeyi etkilemez)
+        med = np.nanpercentile(b, 20, -1); sd = 1.4826 * np.nanmedian(np.abs(b - np.nanmedian(b, -1)[..., None]), -1)
         g = np.nanmedian(med); gm = 1.4826 * np.nanmedian(np.abs(med - g)) + 1e-9
         gs = np.nanmedian(sd)
         kus |= nanf | (sd < 0.05 * gs) | (np.abs(med - g) > kat * gm + 0.5 * gs)
+    # tek bir parlak nesne birkac blogu etkileyebilir; mozaik kusuru (serit, basamak, bosluk) genis alandir
+    from scipy.ndimage import label
+    lab, n_lab = label(kus)
+    for i in range(1, n_lab + 1):
+        if (lab == i).sum() < 5:
+            kus[lab == i] = False
     return kus
 
 
