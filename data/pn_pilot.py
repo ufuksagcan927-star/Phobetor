@@ -183,7 +183,8 @@ def gorunurluk(img, x, y, r):
         if len(a) < 3 or len(h) < 10:
             snr.append(np.nan); continue
         med = np.median(h); sig = 1.4826 * np.median(np.abs(h - med)) + 1e-12
-        snr.append((a.mean() - med) / sig * np.sqrt(min(len(a), 50)))
+        v = (a.mean() - med) / sig * np.sqrt(min(len(a), 50))
+        snr.append(v if np.isfinite(v) and sig > 1e-6 else np.nan)
     return snr
 
 
@@ -273,6 +274,9 @@ def etiket(a):
     e["katman"] = np.where(e.snr >= a.esik_a, "A", np.where(e.snr >= a.esik_b, "B", "C"))
     e.loc[(e.kenar | e.kusurlu) & (e.katman == "A"), "katman"] = "B"  # kenardan tasan / kusurlu blok: yoksay
     e.loc[~e.ha_puani & (e.katman == "A"), "katman"] = "B"  # Halpha'siz PS1 etiketi dogrulanamaz: yoksay
+    e["b_nedeni"] = np.where(e.katman != "B", "", np.where(e.snr < a.esik_a, "snr",
+                             np.where(~e.ha_puani, "ps1", np.where(e.kenar, "kenar", "kusur"))))
+    print("B nedeni:", e[e.katman == "B"].b_nedeni.value_counts().to_dict())
     e.to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
     al["kusur_orani"] = al.alan.map(alan_kusur)
     al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
@@ -335,7 +339,7 @@ def onizle(a):
     # SNR dagilimi
     fig, axs = plt.subplots(1, 2, figsize=(12, 4))
     for t, d in e.groupby("tarama"):
-        axs[0].hist(np.log10(np.clip(d.snr.dropna(), 0.1, None)), bins=40, alpha=0.5, label=t)
+        axs[0].hist(np.log10(np.clip(d.snr.replace([np.inf, -np.inf], np.nan).dropna(), 0.1, 1e5)), bins=40, alpha=0.5, label=t)
     axs[0].axvline(np.log10(a.esik_a), c="g"); axs[0].axvline(np.log10(a.esik_b), c="orange")
     axs[0].set_xlabel("log10 SNR"); axs[0].legend(); axs[0].set_title("Gorunurluk puani")
     axs[1].hist(np.log10(e.cap_px * PIX), bins=40); axs[1].set_xlabel("log10 cap (\")"); axs[1].set_title("PN capi")
