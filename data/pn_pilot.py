@@ -1,0 +1,303 @@
+"""Phobetor v4 PN pilotu: gezegenimsi bulutsu veri seti (IPHAS/VPHAS+ Halpha, r, i; yedek Pan-STARRS g, r, i).
+
+Adimlar (her biri ayri calistirilabilir):
+  hedef   : katalogdan (Acker, istege bagli HASH) PN tablosu + negatif alanlar -> hedefler.csv
+  indir   : CDS hips2fits ile her alan icin 3 bant -> goruntu/<ad>.npz (float16)
+  etiket  : her PN icin gorunurluk puani (halka fotometrisi, SNR) ve katman A/B/C -> etiketler.csv
+  onizle  : etiket cemberleriyle izgara JPG'ler + ozet.json
+
+Kullanim (Kaggle CPU, internet acik):
+  python data/pn_pilot.py hepsi --acker data/katalog_v3/acker_pn.csv --out /kaggle/working/pn_pilot --sinir 400
+"""
+import argparse, io, json, os, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pandas as pd
+
+PIX = 0.4          # yay saniyesi / piksel (IPHAS 0.33", VPHAS 0.21", PS1 0.25"; 0.4 hepsine ortak)
+NPIX = 512         # 512 * 0.4" = 205" alan
+MIN_DIAM = 4.0     # yildiz gibi gorunen PN'ler icin en kucuk cap (")
+MAX_DIAM_FRAC = 0.6
+API = "https://alasky.cds.unistra.fr/hips-image-services/hips2fits"
+TARAMALAR = {  # kanal sirasi: [Halpha ya da g, r, i]
+    "iphas": ["CDS/P/IPHAS/DR2/halpha", "CDS/P/IPHAS/DR2/r", "CDS/P/IPHAS/DR2/i"],
+    "vphas": ["CDS/P/VPHAS/DR4/Halpha", "CDS/P/VPHAS/DR4/r", "CDS/P/VPHAS/DR4/i"],
+    "ps1": ["CDS/P/PanSTARRS/DR1/g", "CDS/P/PanSTARRS/DR1/r", "CDS/P/PanSTARRS/DR1/i"],
+}
+
+
+def galaktik(ra, dec):
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    g = SkyCoord(ra * u.deg, dec * u.deg).galactic
+    return g.l.deg, g.b.deg
+
+
+def tarama_sec(l, b, dec):
+    """Kapsama gore tercih sirasi. Kapsama disi bos donerse indir adimi siradakine gecer."""
+    s = []
+    if abs(b) <= 5.5 and (29 <= l <= 215):
+        s.append("iphas")
+    if abs(b) <= 10.5 and (l >= 205 or l <= 42):
+        s.append("vphas")
+    if dec > -30:
+        s.append("ps1")
+    return s
+
+
+# ---------------------------------------------------------------- hedef
+def katalog_oku(a):
+    ak = pd.read_csv(a.acker)
+    pn = pd.DataFrame({"ad": ak["Name"].astype(str).str.strip(), "png": ak["PNG"].astype(str),
+                       "ra": ak["_RAJ2000"], "dec": ak["_DEJ2000"],
+                       "cap": pd.to_numeric(ak["oDiam"], errors="coerce").fillna(0.0),
+                       "durum": "acker", "kaynak": "acker"})
+    if a.hash:  # HASH disa aktarimi: RAJ2000/DECJ2000 derece, MajDiam ("), PNstat (T/L/P)
+        h = pd.read_csv(a.hash)
+        hd = pd.DataFrame({"ad": h["Name"].astype(str), "png": h.get("PNG", ""), "ra": h["DRAJ2000"],
+                           "dec": h["DDECJ2000"], "cap": pd.to_numeric(h["MajDiam"], errors="coerce").fillna(0.0),
+                           "durum": h["PNstat"].astype(str), "kaynak": "hash"})
+        from astropy.coordinates import SkyCoord
+        import astropy.units as u
+        c1 = SkyCoord(pn.ra.values * u.deg, pn.dec.values * u.deg)
+        c2 = SkyCoord(hd.ra.values * u.deg, hd.dec.values * u.deg)
+        _, d, _ = c1.match_to_catalog_sky(c2)
+        pn = pd.concat([pn[d.arcsec > 10], hd], ignore_index=True)  # HASH oncelikli
+    pn = pn.dropna(subset=["ra", "dec"]).reset_index(drop=True)
+    pn["l"], pn["b"] = galaktik(pn.ra.values, pn.dec.values)
+    return pn
+
+
+def hedef(a):
+    os.makedirs(a.out, exist_ok=True)
+    rng = np.random.default_rng(a.tohum)
+    pn = katalog_oku(a)
+    pn["cap_px"] = np.maximum(pn.cap, MIN_DIAM) / PIX
+    sigmaz = pn.cap_px > MAX_DIAM_FRAC * NPIX
+    print(f"katalog: {len(pn)} PN, alana sigmayan {sigmaz.sum()} cikarildi")
+    pn = pn[~sigmaz].reset_index(drop=True)
+    pn["taramalar"] = [",".join(tarama_sec(l, b, d)) for l, b, d in zip(pn.l, pn.b, pn.dec)]
+    pn = pn[pn.taramalar != ""].reset_index(drop=True)
+    if a.sinir:
+        pn = pn.sample(n=min(a.sinir, len(pn)), random_state=a.tohum).reset_index(drop=True)
+    # alan merkezi: PN'yi kenara yaklastiran rastgele kayma (model merkeze ezber yapmasin)
+    fov = NPIX * PIX / 3600.0
+    off = rng.uniform(-0.3, 0.3, size=(len(pn), 2)) * fov
+    alan = pd.DataFrame({"alan": [f"pn{i:05d}" for i in range(len(pn))], "tur": "pn",
+                         "ra": pn.ra + off[:, 0] / np.cos(np.radians(pn.dec)), "dec": pn.dec + off[:, 1],
+                         "taramalar": pn.taramalar, "hedef_ad": pn.ad})
+    # negatif alanlar: ayni gokyuzu bolgesinde, PN'lerden 0.2-1 derece uzakta
+    n_neg = int(len(pn) * a.negatif_oran)
+    idx = rng.integers(0, len(pn), n_neg)
+    ang = rng.uniform(0, 2 * np.pi, n_neg); r = rng.uniform(0.2, 1.0, n_neg)
+    nra = pn.ra.values[idx] + r * np.cos(ang) / np.cos(np.radians(pn.dec.values[idx]))
+    ndec = np.clip(pn.dec.values[idx] + r * np.sin(ang), -89.9, 89.9)
+    nl, nb = galaktik(nra % 360, ndec)
+    neg = pd.DataFrame({"alan": [f"neg{i:05d}" for i in range(n_neg)], "tur": "negatif", "ra": nra % 360,
+                        "dec": ndec, "taramalar": [",".join(tarama_sec(x, y, z)) for x, y, z in zip(nl, nb, ndec)],
+                        "hedef_ad": ""})
+    neg = neg[neg.taramalar != ""]
+    alanlar = pd.concat([alan, neg], ignore_index=True)
+    al, ab = galaktik(alanlar.ra.values, alanlar.dec.values)
+    # bolum: galaktik boylamda 15 derecelik dilimler (komsu alanlar ayni bolume duser, sizinti olmaz)
+    dilim = (al // 15).astype(int)
+    bol = np.array(["egitim"] * 24, dtype=object)
+    perm = np.random.default_rng(7).permutation(24)
+    bol[perm[:3]] = "test"; bol[perm[3:5]] = "dogrulama"
+    alanlar["bolum"] = bol[dilim]
+    pn.to_csv(os.path.join(a.out, "pn_katalog.csv"), index=False)
+    alanlar.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
+    print(f"alan: {len(alan)} PN + {len(neg)} negatif;", alanlar.bolum.value_counts().to_dict())
+
+
+# ---------------------------------------------------------------- indir
+def hips_al(hips, ra, dec, deneme=4):
+    import requests
+    from astropy.io import fits
+    p = {"hips": hips, "width": NPIX, "height": NPIX, "projection": "TAN", "fov": NPIX * PIX / 3600.0,
+         "ra": ra, "dec": dec, "format": "fits", "coordsys": "icrs"}
+    for k in range(deneme):
+        try:
+            r = requests.get(API, params=p, timeout=120)
+            if r.status_code == 200:
+                with fits.open(io.BytesIO(r.content)) as h:
+                    return h[0].data.astype(np.float32), h[0].header
+            if r.status_code in (400, 404):
+                return None, None
+        except Exception as e:  # ag hatasi: bekle, tekrar dene
+            err = e
+        time.sleep(2 * (k + 1))
+    return None, None
+
+
+def bos_mu(x):
+    return x is None or not np.isfinite(x).any() or np.nanstd(x) == 0 or np.isfinite(x).mean() < 0.8
+
+
+def alan_indir(satir, out):
+    hedef_dosya = os.path.join(out, "goruntu", satir.alan + ".npz")
+    if os.path.exists(hedef_dosya):
+        return satir.alan, "var"
+    for t in satir.taramalar.split(","):
+        kan = []
+        hdr = None
+        for hips in TARAMALAR[t]:
+            x, h = hips_al(hips, satir.ra, satir.dec)
+            if bos_mu(x):
+                kan = None; break
+            kan.append(x); hdr = hdr or h
+        if kan:
+            from astropy.wcs import WCS
+            np.savez_compressed(hedef_dosya, img=np.stack(kan).astype(np.float16),
+                                wcs=WCS(hdr).to_header_string(), tarama=t)
+            return satir.alan, t
+    return satir.alan, "yok"
+
+
+def indir(a):
+    os.makedirs(os.path.join(a.out, "goruntu"), exist_ok=True)
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    sonuc = {}
+    with ThreadPoolExecutor(a.isci) as ex:
+        for i, (ad, t) in enumerate(ex.map(lambda s: alan_indir(s, a.out), al.itertuples())):
+            sonuc[ad] = t
+            if (i + 1) % 50 == 0:
+                print(f"  {i + 1}/{len(al)}", pd.Series(sonuc).value_counts().to_dict(), flush=True)
+    al["tarama"] = al.alan.map(sonuc)
+    al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
+    print("indirme:", al.tarama.value_counts().to_dict())
+
+
+# ---------------------------------------------------------------- etiket
+def gorunurluk(img, x, y, r):
+    """Halka fotometrisi: ic daire ortalamasi - halka medyani, halka gurultusune gore SNR. Her kanal icin."""
+    yy, xx = np.mgrid[:img.shape[1], :img.shape[2]]
+    d = np.hypot(xx - x, yy - y)
+    ic = d <= max(r, 2.5)
+    hal = (d >= max(1.5 * r, 6)) & (d <= max(2.5 * r, 12))
+    snr = []
+    for k in img:
+        k = k.astype(np.float32)
+        a, h = k[ic & np.isfinite(k)], k[hal & np.isfinite(k)]
+        if len(a) < 3 or len(h) < 10:
+            snr.append(np.nan); continue
+        med = np.median(h); sig = 1.4826 * np.median(np.abs(h - med)) + 1e-12
+        snr.append((a.mean() - med) / sig * np.sqrt(min(len(a), 50)))
+    return snr
+
+
+def etiket(a):
+    from astropy.io.fits import Header
+    from astropy.wcs import WCS
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    pn = pd.read_csv(os.path.join(a.out, "pn_katalog.csv"))
+    tum = katalog_oku(a)  # alana dusen diger (orneklenmemis) PN'ler de etiketlensin
+    tum["cap_px"] = np.maximum(tum.cap, MIN_DIAM) / PIX
+    tc = SkyCoord(tum.ra.values * u.deg, tum.dec.values * u.deg)
+    satirlar = []
+    for s in al[al.tarama.isin(list(TARAMALAR))].itertuples():
+        z = np.load(os.path.join(a.out, "goruntu", s.alan + ".npz"))
+        img = z["img"]; w = WCS(Header.fromstring(str(z["wcs"])))
+        merkez = SkyCoord(s.ra * u.deg, s.dec * u.deg)
+        yakin = np.where(tc.separation(merkez).arcsec < NPIX * PIX * 0.75)[0]
+        for j in yakin:
+            x, y = w.world_to_pixel(tc[j])
+            r = tum.cap_px[j] / 2
+            if not (-r < x < NPIX + r and -r < y < NPIX + r):
+                continue
+            sn = gorunurluk(img, float(x), float(y), r)
+            en = np.nanmax(sn) if np.isfinite(sn).any() else np.nan
+            satirlar.append({"alan": s.alan, "bolum": s.bolum, "tarama": s.tarama, "ad": tum.ad[j],
+                             "durum": tum.durum[j], "x": round(float(x), 2), "y": round(float(y), 2),
+                             "cap_px": round(float(tum.cap_px[j]), 2), "snr_k0": sn[0], "snr_k1": sn[1],
+                             "snr_k2": sn[2], "snr": en, "kenar": not (r < x < NPIX - r and r < y < NPIX - r)})
+    e = pd.DataFrame(satirlar)
+    e["katman"] = np.where(e.snr >= a.esik_a, "A", np.where(e.snr >= a.esik_b, "B", "C"))
+    e.loc[e.kenar & (e.katman == "A"), "katman"] = "B"  # kenardan tasan: yoksay
+    e.to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
+    print("etiket:", len(e), e.katman.value_counts().to_dict())
+    print(e.groupby(["tarama", "katman"]).size().unstack(fill_value=0))
+
+
+# ---------------------------------------------------------------- onizle
+def rgb(img):
+    out = []
+    for k in img:  # R=Halpha (PS1: g), G=r, B=i
+        k = np.nan_to_num(k.astype(np.float32))
+        lo, hi = np.percentile(k, [5, 99.7])
+        out.append(np.clip(np.arcsinh((k - lo) / (hi - lo + 1e-9) * 10) / np.arcsinh(10), 0, 1))
+    return np.stack(out, -1)
+
+
+def onizle(a):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    e = pd.read_csv(os.path.join(a.out, "etiketler.csv"))
+    od = os.path.join(a.out, "onizleme"); os.makedirs(od, exist_ok=True)
+    renk = {"A": "lime", "B": "yellow", "C": "red"}
+    ok = al[al.tarama.isin(list(TARAMALAR))]
+    rng = np.random.default_rng(1)
+    gruplar = {"A": ok[ok.alan.isin(e[e.katman == "A"].alan)], "B": ok[ok.alan.isin(e[e.katman == "B"].alan)],
+               "C": ok[ok.alan.isin(e[e.katman == "C"].alan)], "negatif": ok[ok.tur == "negatif"]}
+    for g, df in gruplar.items():
+        sec = df.sample(n=min(16, len(df)), random_state=1) if len(df) else df
+        if not len(sec):
+            continue
+        fig, ax = plt.subplots(4, 4, figsize=(16, 16.8))
+        for axi in ax.flat:
+            axi.axis("off")
+        for axi, s in zip(ax.flat, sec.itertuples()):
+            img = np.load(os.path.join(a.out, "goruntu", s.alan + ".npz"))["img"]
+            axi.imshow(rgb(img), origin="lower")
+            for t in e[e.alan == s.alan].itertuples():
+                axi.add_patch(plt.Circle((t.x, t.y), max(t.cap_px / 2, 4) + 4, fill=False,
+                                         color=renk[t.katman], lw=1.5))
+                axi.text(t.x, t.y + t.cap_px / 2 + 10, f"{t.ad} SNR {t.snr:.0f}", color=renk[t.katman],
+                         fontsize=7, ha="center")
+            axi.set_title(f"{s.alan} [{s.tarama}] {s.bolum}", fontsize=9)
+        fig.suptitle(f"PN pilotu - {g} ({len(df)} alan) | yesil=A gorunur, sari=B sinirda/kenar, kirmizi=C "
+                     f"gorunmez | R=Ha (PS1'de g), G=r, B=i | {NPIX}px x {PIX}\"", fontsize=12)
+        fig.tight_layout(); fig.savefig(os.path.join(od, f"ornek_{g}.jpg"), dpi=70); plt.close(fig)
+    # SNR dagilimi
+    fig, axs = plt.subplots(1, 2, figsize=(12, 4))
+    for t, d in e.groupby("tarama"):
+        axs[0].hist(np.log10(np.clip(d.snr.dropna(), 0.1, None)), bins=40, alpha=0.5, label=t)
+    axs[0].axvline(np.log10(a.esik_a), c="g"); axs[0].axvline(np.log10(a.esik_b), c="orange")
+    axs[0].set_xlabel("log10 SNR"); axs[0].legend(); axs[0].set_title("Gorunurluk puani")
+    axs[1].hist(np.log10(e.cap_px * PIX), bins=40); axs[1].set_xlabel("log10 cap (\")"); axs[1].set_title("PN capi")
+    fig.tight_layout(); fig.savefig(os.path.join(od, "dagilim.jpg"), dpi=80); plt.close(fig)
+    ozet = {"alan": int(len(ok)), "pn_alan": int((ok.tur == "pn").sum()), "negatif_alan": int((ok.tur == "negatif").sum()),
+            "indirilemeyen": int((~al.tarama.isin(list(TARAMALAR))).sum()),
+            "tarama": ok.tarama.value_counts().to_dict(), "etiket": int(len(e)),
+            "katman": e.katman.value_counts().to_dict(),
+            "bolum_katman": {k: v for k, v in e.groupby("bolum").katman.value_counts().unstack(fill_value=0).T.to_dict().items()},
+            "esik": {"A": a.esik_a, "B": a.esik_b}, "piksel": PIX, "boyut": NPIX}
+    json.dump(ozet, open(os.path.join(a.out, "ozet.json"), "w"), indent=1, default=int)
+    print(json.dumps(ozet, indent=1, default=int))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("adim", choices=["hedef", "indir", "etiket", "onizle", "hepsi"])
+    p.add_argument("--acker", required=True)
+    p.add_argument("--hash", help="HASH PN disa aktarim CSV'si (istege bagli)")
+    p.add_argument("--out", required=True)
+    p.add_argument("--sinir", type=int, default=0, help="pilot icin en fazla PN sayisi (0 = hepsi)")
+    p.add_argument("--negatif-oran", type=float, default=1.0)
+    p.add_argument("--isci", type=int, default=8)
+    p.add_argument("--esik-a", type=float, default=5.0)
+    p.add_argument("--esik-b", type=float, default=2.0)
+    p.add_argument("--tohum", type=int, default=0)
+    a = p.parse_args()
+    for ad in (["hedef", "indir", "etiket", "onizle"] if a.adim == "hepsi" else [a.adim]):
+        print(f"== {ad}", flush=True)
+        globals()[ad](a)
+
+
+if __name__ == "__main__":
+    main()
