@@ -187,39 +187,100 @@ def gorunurluk(img, x, y, r):
     return snr
 
 
+HA_TARAMA = ("iphas", "vphas")
+
+
+def ha_fazlasi(img):
+    """Halpha - s*r: yildizlar (surekli isinim) siler, salma cizgisi kalir. s, parlak piksellerdeki Ha/r oranindan."""
+    ha, r = np.nan_to_num(img[0].astype(np.float32)), np.nan_to_num(img[1].astype(np.float32))
+    ha = ha - np.median(ha); r = r - np.median(r)
+    sig = 1.4826 * np.median(np.abs(r)) + 1e-9
+    m = (r > 20 * sig) & (r < np.percentile(r, 99.99))  # parlak ama doymamis yildiz pikselleri
+    s = float(np.sum(ha[m]) / np.sum(r[m])) if m.sum() > 20 else 1.0
+    s = s if np.isfinite(s) and s > 0 else 1.0
+    return ha - s * r
+
+
+def kusur_haritasi(img, blok=32, kat=6.0):
+    """Mozaik kusuru: 32 px bloklarin medyani (veya gurultusu) alanin geri kalanindan cok farkliysa ya da blok
+    sabit/NaN ise isaretle. Donus: blok boyutunda bool dizi (True = kusurlu)."""
+    n = img.shape[1] // blok
+    kus = np.zeros((n, n), bool)
+    for k in img.astype(np.float32):
+        b = k[:n * blok, :n * blok].reshape(n, blok, n, blok).swapaxes(1, 2).reshape(n, n, -1)
+        nanf = ~np.isfinite(b).all(-1)
+        med = np.nanmedian(b, -1); sd = np.nanstd(b, -1)
+        g = np.nanmedian(med); gm = 1.4826 * np.nanmedian(np.abs(med - g)) + 1e-9
+        gs = np.nanmedian(sd)
+        kus |= nanf | (sd < 0.05 * gs) | (np.abs(med - g) > kat * gm + 0.5 * gs)
+    return kus
+
+
+def tepe_bul(ex, x, y, r_ara, sig):
+    """Katalog konumu cevresinde (r_ara px) duzeltilmis Ha fazlasi tepesi."""
+    from scipy.ndimage import gaussian_filter
+    sm = gaussian_filter(ex, sig)
+    yy, xx = np.mgrid[:ex.shape[0], :ex.shape[1]]
+    m = np.hypot(xx - x, yy - y) <= r_ara
+    if not m.any():
+        return x, y, 0.0
+    bg = np.median(sm); sd = 1.4826 * np.median(np.abs(sm - bg)) + 1e-9
+    v = np.where(m, sm, -np.inf); j = np.argmax(v)
+    return float(xx.flat[j]), float(yy.flat[j]), float((v.flat[j] - bg) / sd)
+
+
 def etiket(a):
     from astropy.io.fits import Header
     from astropy.wcs import WCS
     from astropy.coordinates import SkyCoord
     import astropy.units as u
     al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
-    pn = pd.read_csv(os.path.join(a.out, "pn_katalog.csv"))
     tum = katalog_oku(a)  # alana dusen diger (orneklenmemis) PN'ler de etiketlensin
     tum["cap_px"] = np.maximum(tum.cap, MIN_DIAM) / PIX
     tc = SkyCoord(tum.ra.values * u.deg, tum.dec.values * u.deg)
-    satirlar = []
+    r_ara = a.konum_ara / PIX
+    satirlar, alan_kusur = [], {}
     for s in al[al.tarama.isin(list(TARAMALAR))].itertuples():
         z = np.load(os.path.join(a.out, "goruntu", s.alan + ".npz"))
-        img = z["img"]; w = WCS(Header.fromstring(str(z["wcs"])))
+        img = z["img"].astype(np.float32); w = WCS(Header.fromstring(str(z["wcs"])))
+        kus = kusur_haritasi(img); alan_kusur[s.alan] = float(kus.mean())
+        np.save(os.path.join(a.out, "goruntu", s.alan + "_kusur.npy"), kus)
+        ha = s.tarama in HA_TARAMA
+        ex = ha_fazlasi(img) if ha else None
         merkez = SkyCoord(s.ra * u.deg, s.dec * u.deg)
         yakin = np.where(tc.separation(merkez).arcsec < NPIX * PIX * 0.75)[0]
         for j in yakin:
-            x, y = w.world_to_pixel(tc[j])
+            x0, y0 = (float(v) for v in w.world_to_pixel(tc[j]))
             r = tum.cap_px[j] / 2
-            if not (-r < x < NPIX + r and -r < y < NPIX + r):
+            if not (-r < x0 < NPIX + r and -r < y0 < NPIX + r):
                 continue
-            sn = gorunurluk(img, float(x), float(y), r)
-            en = np.nanmax(sn) if np.isfinite(sn).any() else np.nan
+            x, y, kayma = x0, y0, 0.0
+            if ha:
+                xt, yt, tsnr = tepe_bul(ex, x0, y0, max(r_ara, r), max(r / 2, 1.5))
+                if tsnr >= a.tepe_esik:
+                    x, y, kayma = xt, yt, float(np.hypot(xt - x0, yt - y0) * PIX)
+                sn = gorunurluk(ex[None], x, y, r)[0]
+            else:  # PS1: Halpha yok, r bandi (yildiz karisabilir; guven dusuk)
+                sn = gorunurluk(img[1:2], x, y, r)[0]
+            bi, bj = int(np.clip(y // 32, 0, kus.shape[0] - 1)), int(np.clip(x // 32, 0, kus.shape[1] - 1))
             satirlar.append({"alan": s.alan, "bolum": s.bolum, "tarama": s.tarama, "ad": tum.ad[j],
-                             "durum": tum.durum[j], "x": round(float(x), 2), "y": round(float(y), 2),
-                             "cap_px": round(float(tum.cap_px[j]), 2), "snr_k0": sn[0], "snr_k1": sn[1],
-                             "snr_k2": sn[2], "snr": en, "kenar": not (r < x < NPIX - r and r < y < NPIX - r)})
+                             "durum": tum.durum[j], "x_kat": round(x0, 2), "y_kat": round(y0, 2),
+                             "x": round(x, 2), "y": round(y, 2), "kayma_yaysn": round(kayma, 2),
+                             "cap_px": round(float(tum.cap_px[j]), 2), "snr": sn, "ha_puani": ha,
+                             "kusurlu": bool(kus[bi, bj]),
+                             "kenar": not (r < x < NPIX - r and r < y < NPIX - r)})
     e = pd.DataFrame(satirlar)
     e["katman"] = np.where(e.snr >= a.esik_a, "A", np.where(e.snr >= a.esik_b, "B", "C"))
-    e.loc[e.kenar & (e.katman == "A"), "katman"] = "B"  # kenardan tasan: yoksay
+    e.loc[(e.kenar | e.kusurlu) & (e.katman == "A"), "katman"] = "B"  # kenardan tasan / kusurlu blok: yoksay
+    e.loc[~e.ha_puani & (e.katman == "A"), "katman"] = "B"  # Halpha'siz PS1 etiketi dogrulanamaz: yoksay
     e.to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
+    al["kusur_orani"] = al.alan.map(alan_kusur)
+    al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
     print("etiket:", len(e), e.katman.value_counts().to_dict())
     print(e.groupby(["tarama", "katman"]).size().unstack(fill_value=0))
+    k = e[e.kayma_yaysn > 0]
+    print(f"konum duzeltilen: {len(k)} / {len(e)}, medyan kayma {k.kayma_yaysn.median():.1f}\"")
+    print("kusurlu alan (>%10 blok):", int((al.kusur_orani > 0.1).sum()), "/", int(al.kusur_orani.notna().sum()))
 
 
 # ---------------------------------------------------------------- onizle
@@ -254,14 +315,22 @@ def onizle(a):
         for axi, s in zip(ax.flat, sec.itertuples()):
             img = np.load(os.path.join(a.out, "goruntu", s.alan + ".npz"))["img"]
             axi.imshow(rgb(img), origin="lower")
+            kp = os.path.join(a.out, "goruntu", s.alan + "_kusur.npy")
+            if os.path.exists(kp):
+                for (bi, bj) in np.argwhere(np.load(kp)):
+                    axi.add_patch(plt.Rectangle((bj * 32, bi * 32), 32, 32, fill=False, hatch="//",
+                                                color="magenta", lw=0.3, alpha=0.6))
             for t in e[e.alan == s.alan].itertuples():
+                if getattr(t, "kayma_yaysn", 0) > 0:
+                    axi.plot([t.x_kat, t.x], [t.y_kat, t.y], color="white", lw=0.8)
+                    axi.plot([t.x_kat], [t.y_kat], "x", color="white", ms=4)
                 axi.add_patch(plt.Circle((t.x, t.y), max(t.cap_px / 2, 4) + 4, fill=False,
                                          color=renk[t.katman], lw=1.5))
                 axi.text(t.x, t.y + t.cap_px / 2 + 10, f"{t.ad} SNR {t.snr:.0f}", color=renk[t.katman],
                          fontsize=7, ha="center")
             axi.set_title(f"{s.alan} [{s.tarama}] {s.bolum}", fontsize=9)
         fig.suptitle(f"PN pilotu - {g} ({len(df)} alan) | yesil=A gorunur, sari=B sinirda/kenar, kirmizi=C "
-                     f"gorunmez | R=Ha (PS1'de g), G=r, B=i | {NPIX}px x {PIX}\"", fontsize=12)
+                     f"gorunmez | x=katalog konumu, cizgi=duzeltme, mor tarama=mozaik kusuru | R=Ha (PS1'de g), G=r, B=i | {NPIX}px x {PIX}\"", fontsize=12)
         fig.tight_layout(); fig.savefig(os.path.join(od, f"ornek_{g}.jpg"), dpi=70); plt.close(fig)
     # SNR dagilimi
     fig, axs = plt.subplots(1, 2, figsize=(12, 4))
@@ -276,7 +345,9 @@ def onizle(a):
             "tarama": ok.tarama.value_counts().to_dict(), "etiket": int(len(e)),
             "katman": e.katman.value_counts().to_dict(),
             "bolum_katman": {k: v for k, v in e.groupby("bolum").katman.value_counts().unstack(fill_value=0).T.to_dict().items()},
-            "esik": {"A": a.esik_a, "B": a.esik_b}, "piksel": PIX, "boyut": NPIX}
+            "esik": {"A": a.esik_a, "B": a.esik_b},
+            "konum_duzeltilen": int((e.kayma_yaysn > 0).sum()), "medyan_kayma_yaysn": float(e[e.kayma_yaysn > 0].kayma_yaysn.median()),
+            "kusurlu_etiket": int(e.kusurlu.sum()), "kusurlu_alan": int((al.kusur_orani > 0.1).sum()), "piksel": PIX, "boyut": NPIX}
     json.dump(ozet, open(os.path.join(a.out, "ozet.json"), "w"), indent=1, default=int)
     print(json.dumps(ozet, indent=1, default=int))
 
@@ -293,6 +364,8 @@ def main():
     p.add_argument("--esik-a", type=float, default=5.0)
     p.add_argument("--esik-b", type=float, default=2.0)
     p.add_argument("--tohum", type=int, default=0)
+    p.add_argument("--konum-ara", type=float, default=15.0, help="katalog konumu duzeltme yaricapi (\")")
+    p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
     a = p.parse_args()
     for ad in (["hedef", "indir", "etiket", "onizle"] if a.adim == "hepsi" else [a.adim]):
         print(f"== {ad}", flush=True)
