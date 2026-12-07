@@ -21,7 +21,10 @@ from common import class_names, decode, finalize_config, label_margin, make_targ
 from net import PhobetorNet, focal_loss, offset_loss, prop_loss
 
 # karma hassasiyet: destekleniyorsa bfloat16 (float16 buyuk degerlerde tasip NaN uretebiliyor)
-AMP_DTYPE = torch.bfloat16 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else torch.float16
+# T4 / P100 (hesaplama yetenegi < 8) bfloat16'yi yalnizca taklit eder: is_bf16_supported() True dese de yavas ve
+# olcekleyicisiz kalir; bu kartlarda float16 + GradScaler kullanilir
+AMP_DTYPE = (torch.bfloat16 if torch.cuda.is_available() and torch.cuda.get_device_capability()[0] >= 8
+             and torch.cuda.is_bf16_supported() else torch.float16)
 AMP = {"acik": True}   # float16 tasarsa egitim sirasinda kapatilir (dogrulama da float32'ye gecer)
 
 
@@ -271,7 +274,7 @@ def main():
     if step == 0:
         log.writerow(["adim", "kayip", "odak", "kayma", "ozellik", "lr", "sn", "puan"] +
                      [f"{n}_{m}" for n in names for m in ("f1", "kesinlik", "duyarlilik")])
-    t0, run, n_skip = time.time(), [], 0
+    t0, run, n_skip, n_ard = time.time(), [], 0, 0
     step0, t_rate = step, None
     model.train()
     # birden fazla ekran karti varsa (ornegin Kaggle 2xT4) toplu ikiye bolunur; kayit ve dogrulama tek kopyayla yapilir
@@ -290,7 +293,11 @@ def main():
         if not torch.isfinite(loss):
             # bozuk adimi atla, agirliklar zarar gormesin
             n_skip += 1
+            n_ard += 1
             print(f"adim {step}: kayip sayi degil, atlandi (toplam {n_skip})", flush=True)
+            if n_ard >= 200:
+                bad = [n for n, p in model.named_parameters() if not torch.isfinite(p).all()]
+                raise SystemExit(f"200 adim ust uste bozuk (NaN): egitim durduruldu; NaN agirlik: {bad[:5]}")
             if AMP["acik"] and device.type == "cuda" and AMP_DTYPE == torch.float16 and n_skip >= 20:
                 # float16 tasiyor (bfloat16 olmayan ekran kartlari, ornegin T4 / P100): tam hassasiyete gec
                 AMP["acik"] = False
@@ -302,8 +309,16 @@ def main():
             continue
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
-        scaler.step(opt)
+        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
+        if not torch.isfinite(gn) and not scaler.is_enabled():
+            # kayip sonlu ama gradyan sonsuz/NaN (olcekleyicisiz bfloat16 ya da float32): AdamW agirliklara NaN yazmasin
+            opt.zero_grad(set_to_none=True)
+            n_skip += 1
+            n_ard += 1
+            print(f"adim {step}: gradyan sayi degil, guncelleme atlandi (toplam {n_skip})", flush=True)
+        else:
+            scaler.step(opt)
+            n_ard = 0
         scaler.update()
         sched.step()
         step += 1
