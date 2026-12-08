@@ -19,6 +19,7 @@ PIX = 0.4          # yay saniyesi / piksel (IPHAS 0.33", VPHAS 0.21", PS1 0.25";
 NPIX = 512         # 512 * 0.4" = 205" alan
 MIN_DIAM = 4.0     # yildiz gibi gorunen PN'ler icin en kucuk cap (")
 MAX_DIAM_FRAC = 0.6
+PS1_KULLAN = True  # --ps1-yok ile kapatilir (PN icin Halpha'siz PS1 dogrulanamiyor)
 API = "https://alasky.cds.unistra.fr/hips-image-services/hips2fits"
 TARAMALAR = {  # kanal sirasi: [Halpha ya da g, r, i]
     "iphas": ["CDS/P/IPHAS/DR2/halpha", "CDS/P/IPHAS/DR2/r", "CDS/P/IPHAS/DR2/i"],
@@ -41,7 +42,7 @@ def tarama_sec(l, b, dec):
         s.append("iphas")
     if abs(b) <= 10.5 and (l >= 205 or l <= 42):
         s.append("vphas")
-    if dec > -30:
+    if dec > -30 and PS1_KULLAN:
         s.append("ps1")
     return s
 
@@ -379,7 +380,10 @@ def main():
     p.add_argument("--tohum", type=int, default=0)
     p.add_argument("--konum-ara", type=float, default=20.0, help="katalog konumu duzeltme yaricapi (\")")
     p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
+    p.add_argument("--ps1-yok", action="store_true", help="Pan-STARRS yedegini kullanma (yalnizca Halpha taramalari)")
     a = p.parse_args()
+    global PS1_KULLAN
+    PS1_KULLAN = not a.ps1_yok
     for ad in (["hedef", "indir", "etiket", "onizle"] if a.adim == "hepsi" else [a.adim]):
         print(f"== {ad}", flush=True)
         globals()[ad](a)

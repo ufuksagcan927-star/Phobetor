@@ -12,7 +12,7 @@ echo "== $(date -u) kod: $(git -C "$K" rev-parse --short HEAD)"
 pip install -q astropy requests matplotlib 2>&1 | tail -1 || true
 HASH_ARG=""; [ -f "$W/../input/hash/hash.csv" ] && HASH_ARG="--hash $W/../input/hash/hash.csv"
 python -W ignore "$K/data/pn_pilot.py" hepsi --acker "$K/data/katalog_v3/acker_pn.csv" $HASH_ARG \
-  --out "$O" --sinir "${1:-400}" --isci 8
+  --out "$O" --sinir "${1:-400}" --isci 8 ${PN_EK_ARG:-}
 tar -C "$W" -cf "$W/pn_pilot.tar" pn_pilot
 ls -lh "$W" "$O/onizleme"
 echo "== $(date -u) bitti"
