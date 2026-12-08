@@ -3,7 +3,7 @@
 import base64, glob, io, os, shutil, subprocess, sys
 subprocess.run(["git", "clone", "-q", "-b", "claude/project-thread-mfa8jz",
                 "https://github.com/ufuksagcan927-star/Phobetor", "/kaggle/temp/Phobetor"], check=True)
-subprocess.run([sys.executable, "-m", "pip", "install", "-q", "astropy", "astroquery"], check=False)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-U", "astroquery", "pyvo", "astropy"], check=False)
 src = glob.glob("/kaggle/input/**/pn_pilot/hedefler.csv", recursive=True)[0].rsplit("/", 1)[0]
 O = "/kaggle/working/pn_pilot"
 shutil.copytree(src, O, ignore=shutil.ignore_patterns("onizleme", "*_kusur.npy"))
