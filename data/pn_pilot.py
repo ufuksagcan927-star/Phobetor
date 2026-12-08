@@ -97,8 +97,18 @@ def konum_guncelle(pn, out):
     c0 = SkyCoord(pn.ra.values * u.deg, pn.dec.values * u.deg)
     # 1) Gaia merkez yildizlari
     try:
-        from astroquery.vizier import Vizier
-        tl = Vizier(row_limit=-1, columns=["**"]).get_catalogs("J/A+A/656/A110")
+        from astroquery.vizier import Vizier, conf as vconf
+        tl = None
+        for sv in ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu", "vizier.iucaa.in", "vizier.nao.ac.jp"):
+            try:
+                vconf.server = sv
+                tl = Vizier(row_limit=-1, columns=["**"]).get_catalogs("J/A+A/656/A110")
+                if tl is not None and len(tl):
+                    print("VizieR sunucusu:", sv); break
+            except Exception as e:
+                print("VizieR", sv, "olmadi:", repr(e)[:120])
+        if not tl:
+            raise RuntimeError("hicbir VizieR sunucusu yanit vermedi")
         t = max(tl, key=len)
         print("Gaia CS tablosu:", len(t), "satir; sutunlar:", t.colnames[:30])
         cra = _sutun(t, ["RA_ICRS", "RAJ2000", "RAdeg", "_RA"]); cde = _sutun(t, ["DE_ICRS", "DEJ2000", "DEdeg", "_DE"])
@@ -135,7 +145,18 @@ def konum_guncelle(pn, out):
         n_sim = 0
         for b0 in range(0, len(adlar), 200):
             parca = adlar[b0:b0 + 200]
-            r = Simbad.query_objects(parca)
+            r = None
+            for sv in ("simbad.cds.unistra.fr", "simbad.harvard.edu", "simbad.u-strasbg.fr"):
+                try:
+                    try:
+                        from astroquery.simbad import conf as sconf
+                        sconf.server = sv
+                    except ImportError:
+                        pass
+                    Simbad.server = sv
+                    r = Simbad.query_objects(parca); break
+                except Exception as e:
+                    print("SIMBAD", sv, "olmadi:", repr(e)[:120])
             if r is None:
                 continue
             cra = _sutun(r, ["ra", "RA_d", "RA"]); cde = _sutun(r, ["dec", "DEC_d", "DEC"])
