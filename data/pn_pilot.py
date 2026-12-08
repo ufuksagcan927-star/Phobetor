@@ -66,7 +66,93 @@ def katalog_oku(a):
         _, d, _ = c1.match_to_catalog_sky(c2)
         pn = pd.concat([pn[d.arcsec > 10], hd], ignore_index=True)  # HASH oncelikli
     pn = pn.dropna(subset=["ra", "dec"]).reset_index(drop=True)
+    pn["konum_kaynagi"] = pn.kaynak
+    if getattr(a, "konum_guncelle", False):
+        pn = konum_guncelle(pn, a.out)
     pn["l"], pn["b"] = galaktik(pn.ra.values, pn.dec.values)
+    return pn
+
+
+def _sutun(t, adaylar):
+    for c in t.colnames:
+        if c.lower() in [x.lower() for x in adaylar]:
+            return c
+    return None
+
+
+def konum_guncelle(pn, out):
+    """Katalog konumlarini iyilestir. 1) Chornay & Walton 2021 Gaia EDR3 merkez yildizlari (VizieR J/A+A/656/A110):
+    PNG adiyla, yoksa 30" icindeki en yakin eslesme. 2) Kalanlar icin SIMBAD konumu (60" icindeyse).
+    Sonuc onbellege yazilir (out/konum_guncel.csv); kapsam raporu yazdirilir."""
+    yol = os.path.join(out, "konum_guncel.csv")
+    if os.path.exists(yol):
+        g = pd.read_csv(yol)
+        if len(g) == len(pn):
+            for c in ("ra", "dec", "konum_kaynagi", "konum_farki_yaysn"):
+                pn[c] = g[c].values
+            return pn
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    pn = pn.copy(); pn["konum_farki_yaysn"] = 0.0
+    c0 = SkyCoord(pn.ra.values * u.deg, pn.dec.values * u.deg)
+    # 1) Gaia merkez yildizlari
+    try:
+        from astroquery.vizier import Vizier
+        tl = Vizier(row_limit=-1, columns=["**"]).get_catalogs("J/A+A/656/A110")
+        t = max(tl, key=len)
+        print("Gaia CS tablosu:", len(t), "satir; sutunlar:", t.colnames[:30])
+        cra = _sutun(t, ["RA_ICRS", "RAJ2000", "RAdeg", "_RA"]); cde = _sutun(t, ["DE_ICRS", "DEJ2000", "DEdeg", "_DE"])
+        cpng = _sutun(t, ["PNG", "PN_G", "Name"])
+        crel = _sutun(t, ["Rel", "Reliability", "Rel1"])
+        cs = SkyCoord(np.asarray(t[cra], float) * u.deg, np.asarray(t[cde], float) * u.deg)
+        if crel is not None:
+            print("guvenilirlik sutunu:", crel, "ornek:", list(t[crel][:5]))
+        png_idx = {}
+        if cpng is not None:
+            for i, v in enumerate(t[cpng]):
+                png_idx.setdefault(str(v).replace("PN G", "").replace("G", "").strip(), i)
+        n_png = n_yak = 0
+        for k in range(len(pn)):
+            i = png_idx.get(str(pn.png[k]).replace("PN G", "").strip())
+            if i is not None and c0[k].separation(cs[i]).arcsec < 60:
+                n_png += 1
+            else:
+                i, d, _ = c0[k].match_to_catalog_sky(cs)
+                if d.arcsec[0] > 30:
+                    continue
+                i = int(i); n_yak += 1
+            pn.loc[k, ["ra", "dec"]] = [cs[i].ra.deg, cs[i].dec.deg]
+            pn.loc[k, "konum_kaynagi"] = "gaia_cs"
+            pn.loc[k, "konum_farki_yaysn"] = c0[k].separation(cs[i]).arcsec
+        print(f"Gaia merkez yildizi: {n_png} PNG adiyla + {n_yak} yakinlikla = {n_png + n_yak} / {len(pn)}")
+    except Exception as e:
+        print("Gaia CS sorgusu basarisiz:", repr(e)[:300])
+    # 2) SIMBAD yedegi
+    try:
+        from astroquery.simbad import Simbad
+        kal = pn.index[pn.konum_kaynagi != "gaia_cs"]
+        adlar = ["PN G" + str(pn.png[k]).strip() for k in kal]
+        n_sim = 0
+        for b0 in range(0, len(adlar), 200):
+            parca = adlar[b0:b0 + 200]
+            r = Simbad.query_objects(parca)
+            if r is None:
+                continue
+            cra = _sutun(r, ["ra", "RA_d", "RA"]); cde = _sutun(r, ["dec", "DEC_d", "DEC"])
+            sc = SkyCoord(r[cra], r[cde], unit=(u.hourangle, u.deg) if isinstance(r[cra][0], str) else (u.deg, u.deg))
+            for j, k in enumerate(kal[b0:b0 + 200]):
+                if j >= len(sc) or not np.isfinite(sc[j].ra.deg):
+                    continue
+                d = c0[k].separation(sc[j]).arcsec
+                if d < 60:
+                    pn.loc[k, ["ra", "dec"]] = [sc[j].ra.deg, sc[j].dec.deg]
+                    pn.loc[k, "konum_kaynagi"] = "simbad"; pn.loc[k, "konum_farki_yaysn"] = d; n_sim += 1
+        print(f"SIMBAD: {n_sim} / {len(kal)}")
+    except Exception as e:
+        print("SIMBAD sorgusu basarisiz:", repr(e)[:300])
+    print("konum kaynagi:", pn.konum_kaynagi.value_counts().to_dict(),
+          "| medyan fark:", pn.groupby("konum_kaynagi").konum_farki_yaysn.median().round(1).to_dict())
+    pn[["ra", "dec", "konum_kaynagi", "konum_farki_yaysn"]].to_csv(yol, index=False)
     return pn
 
 
@@ -275,7 +361,7 @@ def etiket(a):
                 sn = gorunurluk(img[1:2], x, y, r)[0]
             bi, bj = int(np.clip(y // 32, 0, kus.shape[0] - 1)), int(np.clip(x // 32, 0, kus.shape[1] - 1))
             satirlar.append({"alan": s.alan, "bolum": s.bolum, "tarama": s.tarama, "ad": tum.ad[j],
-                             "durum": tum.durum[j], "x_kat": round(x0, 2), "y_kat": round(y0, 2),
+                             "durum": tum.durum[j], "konum_kaynagi": tum.konum_kaynagi[j], "x_kat": round(x0, 2), "y_kat": round(y0, 2),
                              "x": round(x, 2), "y": round(y, 2), "kayma_yaysn": round(kayma, 2),
                              "cap_px": round(float(tum.cap_px[j]), 2), "snr": sn, "ha_puani": ha,
                              "kusurlu": bool(kus[bi, bj]),
@@ -292,6 +378,7 @@ def etiket(a):
     al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
     print("etiket:", len(e), e.katman.value_counts().to_dict())
     print(e.groupby(["tarama", "katman"]).size().unstack(fill_value=0))
+    print("katman x konum kaynagi:\n", e[e.ha_puani].groupby(["konum_kaynagi", "katman"]).size().unstack(fill_value=0))
     k = e[e.kayma_yaysn > 0]
     print(f"konum duzeltilen: {len(k)} / {len(e)}, medyan kayma {k.kayma_yaysn.median():.1f}\"")
     print("kusurlu alan (>%10 blok):", int((al.kusur_orani > 0.1).sum()), "/", int(al.kusur_orani.notna().sum()))
@@ -380,6 +467,8 @@ def main():
     p.add_argument("--tohum", type=int, default=0)
     p.add_argument("--konum-ara", type=float, default=20.0, help="katalog konumu duzeltme yaricapi (\")")
     p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
+    p.add_argument("--konum-guncelle", action="store_true",
+                   help="konumlari Gaia merkez yildizi (Chornay & Walton 2021) + SIMBAD ile iyilestir")
     p.add_argument("--ps1-yok", action="store_true", help="Pan-STARRS yedegini kullanma (yalnizca Halpha taramalari)")
     a = p.parse_args()
     global PS1_KULLAN
