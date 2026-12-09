@@ -67,10 +67,69 @@ def katalog_oku(a):
         pn = pd.concat([pn[d.arcsec > 10], hd], ignore_index=True)  # HASH oncelikli
     pn = pn.dropna(subset=["ra", "dec"]).reset_index(drop=True)
     pn["konum_kaynagi"] = pn.kaynak
+    if getattr(a, "simbad_pn", False):
+        pn = simbad_birlestir(pn, a.out)
     if getattr(a, "konum_guncelle", False):
         pn = konum_guncelle(pn, a.out)
     pn["l"], pn["b"] = galaktik(pn.ra.values, pn.dec.values)
     return pn
+
+
+SIMBAD_TAP = ["https://simbad.harvard.edu/simbad/sim-tap/sync", "https://simbad.cds.unistra.fr/simbad/sim-tap/sync",
+              "https://simbad.u-strasbg.fr/simbad/sim-tap/sync"]
+VIZIER_TAP = ["https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync", "http://tapvizier.u-strasbg.fr/TAPVizieR/tap/sync"]
+
+
+def tap_sorgu(adresler, adql):
+    """ADQL sorgusunu sirayla aynalara gonder, ilk basarili CSV'yi DataFrame olarak dondur."""
+    import requests
+    for u in adresler:
+        try:
+            r = requests.post(u, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "QUERY": adql},
+                              timeout=300)
+            if r.status_code == 200 and len(r.content) > 20:
+                print("TAP:", u, flush=True)
+                return pd.read_csv(io.StringIO(r.text))
+            print("TAP", u, "->", r.status_code, r.text[:150].replace("\n", " "), flush=True)
+        except Exception as e:
+            print("TAP", u, "olmadi:", repr(e)[:150], flush=True)
+    return None
+
+
+def simbad_birlestir(pn, out):
+    """SIMBAD'daki tum dogrulanmis PN'ler (otype PN ve alt turleri; adaylar 'PN?' haric). Acker ile 10" icinde
+    eslesenlerin konumu SIMBAD'dan alinir (cap Acker'dan), eslesmeyen SIMBAD PN'leri yeni etiket olarak eklenir."""
+    yol = os.path.join(out, "simbad_pn.csv")
+    if os.path.exists(yol):
+        sp = pd.read_csv(yol)
+    else:
+        sp = tap_sorgu(SIMBAD_TAP, "SELECT main_id, ra, dec, galdim_majaxis, otype FROM basic "
+                                   "WHERE otype = 'PN..' AND ra IS NOT NULL")
+        if sp is None:
+            print("SIMBAD PN listesi alinamadi; yalnizca Acker kullaniliyor")
+            return pn
+        sp.to_csv(yol, index=False)
+    print(f"SIMBAD PN: {len(sp)} nesne; otype: {sp.otype.value_counts().head(5).to_dict()}")
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    c1 = SkyCoord(pn.ra.values * u.deg, pn.dec.values * u.deg)
+    c2 = SkyCoord(sp.ra.values * u.deg, sp.dec.values * u.deg)
+    i, d, _ = c1.match_to_catalog_sky(c2)
+    es = d.arcsec < 10
+    pn = pn.copy()
+    pn.loc[es, "ra"] = sp.ra.values[i[es]]; pn.loc[es, "dec"] = sp.dec.values[i[es]]
+    pn.loc[es, "konum_kaynagi"] = "simbad"
+    capsp = pd.to_numeric(sp.galdim_majaxis, errors="coerce").fillna(0).values * 60.0
+    bos = es & (pn.cap.values <= 0)
+    pn.loc[bos, "cap"] = capsp[i[bos]]
+    kullanildi = np.zeros(len(sp), bool); kullanildi[i[es]] = True
+    j, d2, _ = c2.match_to_catalog_sky(c1)
+    yeni = sp[~kullanildi & (d2.arcsec >= 10)]
+    ek = pd.DataFrame({"ad": yeni.main_id.astype(str).str.replace("PN ", "", regex=False).str.strip(),
+                       "png": "", "ra": yeni.ra.values, "dec": yeni.dec.values, "cap": capsp[yeni.index],
+                       "durum": "simbad", "kaynak": "simbad", "konum_kaynagi": "simbad"})
+    print(f"Acker eslesen: {int(es.sum())} / {len(pn)}; SIMBAD'dan yeni PN: {len(ek)}")
+    return pd.concat([pn, ek], ignore_index=True)
 
 
 def _sutun(t, adaylar):
@@ -95,8 +154,27 @@ def konum_guncelle(pn, out):
     import astropy.units as u
     pn = pn.copy(); pn["konum_farki_yaysn"] = 0.0
     c0 = SkyCoord(pn.ra.values * u.deg, pn.dec.values * u.deg)
-    # 1) Gaia merkez yildizlari
+    # 1) Gaia merkez yildizlari: once TAPVizieR, olmazsa astroquery
+    gt = tap_sorgu(VIZIER_TAP, "SELECT table_name FROM TAP_SCHEMA.tables WHERE table_name LIKE 'J/A+A/656/A110%'")
+    if gt is not None and len(gt):
+        print("Gaia CS tablolari:", list(gt.table_name))
+        for tn in gt.table_name:
+            g = tap_sorgu(VIZIER_TAP, f'SELECT * FROM "{tn}"')
+            if g is not None and len(g) > 100:
+                print("Gaia CS:", tn, len(g), "satir; sutunlar:", list(g.columns)[:25])
+                cra = next((c for c in g.columns if c.lower() in ("ra_icrs", "raj2000", "radeg", "ra")), None)
+                cde = next((c for c in g.columns if c.lower() in ("de_icrs", "dej2000", "dedeg", "dec", "de")), None)
+                if cra and cde:
+                    cs = SkyCoord(g[cra].values * u.deg, g[cde].values * u.deg)
+                    i, d, _ = c0.match_to_catalog_sky(cs)
+                    m = d.arcsec < 30
+                    pn.loc[m, "ra"] = cs.ra.deg[i[m]]; pn.loc[m, "dec"] = cs.dec.deg[i[m]]
+                    pn.loc[m, "konum_kaynagi"] = "gaia_cs"; pn.loc[m, "konum_farki_yaysn"] = d.arcsec[m]
+                    print(f"Gaia merkez yildizi (TAP): {int(m.sum())} / {len(pn)}")
+                break
     try:
+        if (pn.konum_kaynagi == "gaia_cs").any():
+            raise StopIteration
         from astroquery.vizier import Vizier, conf as vconf
         tl = None
         for sv in ("vizier.cds.unistra.fr", "vizier.cfa.harvard.edu", "vizier.iucaa.in", "vizier.nao.ac.jp"):
@@ -135,12 +213,14 @@ def konum_guncelle(pn, out):
             pn.loc[k, "konum_kaynagi"] = "gaia_cs"
             pn.loc[k, "konum_farki_yaysn"] = c0[k].separation(cs[i]).arcsec
         print(f"Gaia merkez yildizi: {n_png} PNG adiyla + {n_yak} yakinlikla = {n_png + n_yak} / {len(pn)}")
+    except StopIteration:
+        pass
     except Exception as e:
         print("Gaia CS sorgusu basarisiz:", repr(e)[:300])
     # 2) SIMBAD yedegi
     try:
         from astroquery.simbad import Simbad
-        kal = pn.index[pn.konum_kaynagi != "gaia_cs"]
+        kal = pn.index[~pn.konum_kaynagi.isin(["gaia_cs", "simbad"]) & (pn.png.astype(str).str.len() > 3)]
         adlar = ["PN G" + str(pn.png[k]).strip() for k in kal]
         n_sim = 0
         for b0 in range(0, len(adlar), 200):
@@ -372,8 +452,11 @@ def etiket(a):
                 continue
             x, y, kayma = x0, y0, 0.0
             if ha:
-                xt, yt, tsnr = tepe_bul(ex, x0, y0, max(r_ara, r), max(r / 2, 1.5))
-                if tsnr >= a.tepe_esik:
+                kk = tum.konum_kaynagi[j]
+                ara = (a.konum_ara_iyi / PIX) if kk in ("simbad", "gaia_cs", "hash") else r_ara
+                xt, yt, tsnr = tepe_bul(ex, x0, y0, max(ara, 0.5 * r), max(r / 2, 1.5))
+                tb = kus[int(np.clip(yt // 32, 0, kus.shape[0] - 1)), int(np.clip(xt // 32, 0, kus.shape[1] - 1))]
+                if tsnr >= a.tepe_esik and not tb:
                     x, y, kayma = xt, yt, float(np.hypot(xt - x0, yt - y0) * PIX)
                 sn = gorunurluk(ex[None], x, y, r)[0]
                 if not np.isfinite(sn):  # doymus/parlak cekirdek: Ha bandinin kendisine bak
@@ -490,6 +573,9 @@ def main():
     p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
     p.add_argument("--konum-guncelle", action="store_true",
                    help="konumlari Gaia merkez yildizi (Chornay & Walton 2021) + SIMBAD ile iyilestir")
+    p.add_argument("--simbad-pn", action="store_true", help="SIMBAD'daki tum PN'leri kataloga ekle")
+    p.add_argument("--konum-ara-iyi", type=float, default=6.0,
+                   help="SIMBAD/Gaia/HASH konumlu PN'ler icin duzeltme yaricapi (\")")
     p.add_argument("--ps1-yok", action="store_true", help="Pan-STARRS yedegini kullanma (yalnizca Halpha taramalari)")
     a = p.parse_args()
     global PS1_KULLAN

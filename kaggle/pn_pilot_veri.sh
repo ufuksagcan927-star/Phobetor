@@ -9,7 +9,7 @@ W=/kaggle/working; [ -d /kaggle ] || W="$PWD"
 O=$W/pn_pilot; mkdir -p "$O"
 exec > >(tee -a "$W/pn_pilot_kayit.txt") 2>&1
 echo "== $(date -u) kod: $(git -C "$K" rev-parse --short HEAD)"
-pip install -q astropy requests matplotlib 2>&1 | tail -1 || true
+pip install -q -U astropy requests matplotlib astroquery pyvo 2>&1 | tail -1 || true
 HASH_ARG=""; [ -f "$W/../input/hash/hash.csv" ] && HASH_ARG="--hash $W/../input/hash/hash.csv"
 python -W ignore "$K/data/pn_pilot.py" hepsi --acker "$K/data/katalog_v3/acker_pn.csv" $HASH_ARG \
   --out "$O" --sinir "${1:-400}" --isci 8 ${PN_EK_ARG:-}
