@@ -352,7 +352,9 @@ def indir(a):
             sonuc[ad] = t
             if (i + 1) % 50 == 0:
                 print(f"  {i + 1}/{len(al)}", pd.Series(sonuc).value_counts().to_dict(), flush=True)
-    al["tarama"] = al.alan.map(sonuc)
+    eski = dict(zip(al.alan, al.tarama)) if "tarama" in al.columns else {}
+    al["tarama"] = [eski.get(k, "yok") if sonuc.get(k) == "var" else sonuc.get(k, eski.get(k, "yok"))
+                    for k in al.alan]
     al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
     print("indirme:", al.tarama.value_counts().to_dict())
 
@@ -425,6 +427,172 @@ def tepe_bul(ex, x, y, r_ara, sig):
     return float(xx.flat[j]), float(yy.flat[j]), float((v.flat[j] - bg) / sd)
 
 
+def cap_olc(ex, x, y, r0, r_max=30.0):
+    """Capi bilinmeyen PN icin Ha fazlasi radyal profili: arka plan + 3 sigma ustunde kalan en buyuk yaricap
+    (piksel). En az r0, en cok r_max yay saniyesi."""
+    yy, xx = np.mgrid[:ex.shape[0], :ex.shape[1]]
+    d = np.hypot(xx - x, yy - y)
+    hal = (d > r_max / PIX) & (d < 1.5 * r_max / PIX)
+    if hal.sum() < 50:
+        return r0
+    bg = np.median(ex[hal]); sg = 1.4826 * np.median(np.abs(ex[hal] - bg)) + 1e-9
+    r_son = r0
+    for rr in np.arange(1.0, r_max / PIX, 1.0):
+        hk = (d >= rr - 0.5) & (d < rr + 0.5)
+        if not hk.any():
+            break
+        if np.mean(ex[hk]) - bg > 3 * sg / np.sqrt(hk.sum()) * 3:
+            r_son = max(r_son, rr)
+        elif rr > r_son + 3:
+            break
+    return float(r_son)
+
+
+def bant_kaymasi(img, ref=1, k=0, kenar=96):
+    """Yildiz piksellerinin capraz korelasyonuyla k kanalinin ref kanalina gore tam sayi kaymasi (dy, dx)."""
+    def yildiz(x):
+        x = np.nan_to_num(x[kenar:-kenar, kenar:-kenar])
+        return np.clip(x - np.percentile(x, 99.5), 0, None)
+    A_, B_ = np.fft.fft2(yildiz(img[k])), np.fft.fft2(yildiz(img[ref]))
+    xc = np.fft.ifft2(A_ * np.conj(B_)).real
+    j = np.unravel_index(np.argmax(xc), xc.shape)
+    guc = xc.max() / (np.sqrt((np.abs(A_) ** 2).sum() * (np.abs(B_) ** 2).sum()) / xc.size + 1e-12)
+    return [int(v if v < n / 2 else v - n) for v, n in zip(j, xc.shape)], float(guc)
+
+
+def temizle(a):
+    """Goruntu kaydini duzelt (yeniden indirmeden): float16 tasmasi (inf) -> kanalin en buyuk sonlu degeri
+    (doyma); Ha ve i bantlarini r'ye hizala (<= --hiza-max px); daha buyuk kaymali alanlar 'bozuk' olur."""
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    kay = {}
+    n_inf = n_hiza = n_boz = 0
+    for s in al[al.tarama.isin(list(TARAMALAR))].itertuples():
+        yol = os.path.join(a.out, "goruntu", s.alan + ".npz")
+        z = np.load(yol); img = z["img"].astype(np.float32); meta = {k: z[k] for k in z.files if k != "img"}
+        ninf = int(np.isinf(img).sum())
+        if ninf:
+            n_inf += 1
+            for k in range(3):
+                fin = img[k][np.isfinite(img[k])]
+                img[k][np.isinf(img[k])] = fin.max() if len(fin) else np.nan
+        kmax = 0
+        for k in (0, 2):
+            (dy, dx), _ = bant_kaymasi(img, 1, k)
+            m = max(abs(dy), abs(dx)); kmax = max(kmax, m)
+            if 0 < m <= a.hiza_max:
+                img[k] = np.roll(img[k], (-dy, -dx), axis=(0, 1))
+                if dy:
+                    img[k][(slice(-dy, None) if dy > 0 else slice(None, -dy)), :] = np.nan
+                if dx:
+                    img[k][:, (slice(-dx, None) if dx > 0 else slice(None, -dx))] = np.nan
+        if 0 < kmax <= a.hiza_max:
+            n_hiza += 1
+        if kmax > a.hiza_max:
+            n_boz += 1
+        kay[s.alan] = kmax
+        if ninf or 0 < kmax <= a.hiza_max:
+            np.savez_compressed(yol, img=np.clip(img, -65000, 65000).astype(np.float16), **meta)
+    al["bant_kaymasi_px"] = al.alan.map(kay)
+    al.loc[al.bant_kaymasi_px > a.hiza_max, "tarama"] = "bozuk"
+    al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
+    print(f"temizle: inf duzeltilen {n_inf}, hizalanan {n_hiza}, bozuk (>{a.hiza_max}px) {n_boz} alan")
+
+
+KARISTIRICI = ["HII", "Em*", "Be*", "WR*", "Sy*", "Sy?", "PN?"]
+
+
+def zor_negatif(a):
+    """PN olmayan Ha kaynaklari (SIMBAD: HII, Em*, Be*, WR*, Sy*) etrafinda yeni alanlar. 'PN?' adaylari alan
+    merkezi yapilmaz, yalnizca etiketlenip yok sayilir. Bolum, mevcut alanlarla ayni gokyuzu hucresinden."""
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    yol = os.path.join(a.out, "karistirici.csv")
+    if os.path.exists(yol):
+        kt = pd.read_csv(yol)
+    else:
+        q = ("SELECT main_id, ra, dec, otype, galdim_majaxis FROM basic WHERE otype IN ("
+             + ",".join(f"'{t}'" for t in KARISTIRICI) + ") AND ra IS NOT NULL")
+        kt = tap_sorgu(SIMBAD_TAP, q)
+        if kt is None:
+            print("karistirici katalogu alinamadi"); return
+        _, kb = galaktik(kt.ra.values, kt.dec.values)
+        kt = kt[np.abs(kb) < 11].reset_index(drop=True)
+        kt.to_csv(yol, index=False)
+    print("karistirici katalogu:", len(kt), kt.otype.value_counts().to_dict())
+    if (al.tur == "zor").any():
+        print("zor negatif alanlar zaten var"); return
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    pn = katalog_oku(a)
+    cand = kt[(kt.otype != "PN?") & (pd.to_numeric(kt.galdim_majaxis, errors="coerce").fillna(0) < 1.0)].reset_index(drop=True)
+    l, b = galaktik(cand.ra.values, cand.dec.values)
+    cand["taramalar"] = [",".join(tarama_sec(x, y, z)) for x, y, z in zip(l, b, cand.dec)]
+    cand = cand[cand.taramalar != ""].reset_index(drop=True)
+    _, d, _ = SkyCoord(cand.ra.values * u.deg, cand.dec.values * u.deg).match_to_catalog_sky(
+        SkyCoord(pn.ra.values * u.deg, pn.dec.values * u.deg))
+    cand = cand[d.arcsec > 30].reset_index(drop=True)
+    rng = np.random.default_rng(a.tohum + 11)
+    secim = []
+    for t, g in cand.groupby("otype"):
+        secim.append(g.sample(n=min(len(g), a.zor_tur_basina), random_state=a.tohum))
+    cand = pd.concat(secim).sample(frac=1, random_state=a.tohum).head(a.zor_sayi).reset_index(drop=True)
+    fov = NPIX * PIX / 3600.0
+    off = rng.uniform(-0.4, 0.4, size=(len(cand), 2)) * fov
+    z = pd.DataFrame({"alan": [f"zor{i:05d}" for i in range(len(cand))], "tur": "zor",
+                      "ra": (cand.ra + off[:, 0] / np.cos(np.radians(cand.dec))) % 360,
+                      "dec": cand.dec + off[:, 1], "taramalar": cand.taramalar,
+                      "hedef_ad": cand.main_id.astype(str) + " [" + cand.otype + "]"})
+    # bolum: mevcut alanlarin gokyuzu hucresi -> bolum eslemesi (bolum() ile ayni hucre tanimi)
+    def hucre(ra, dec):
+        ll, bb = galaktik(np.asarray(ra), np.asarray(dec))
+        return (ll // 5).astype(int) * 2 + (bb > 0).astype(int)
+    al["_h"] = hucre(al.ra.values, al.dec.values)
+    esle = al.groupby("_h").bolum.agg(lambda x: x.mode().iat[0]).to_dict()
+    z["bolum"] = [esle.get(h, "egitim") for h in hucre(z.ra.values, z.dec.values)]
+    al = pd.concat([al.drop(columns="_h"), z], ignore_index=True)
+    al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
+    print("zor negatif alan:", len(z), z.bolum.value_counts().to_dict(),
+          cand.otype.value_counts().to_dict())
+
+
+def karistirici_etiket(a):
+    """Tum alanlarda PN olmayan Ha kaynaklarini ayri bir etiket dosyasina yaz (sinif 'karistirici'; 'PN?' ->
+    'pn_aday', yok sayilir). Gorunurluk PN'lerle ayni olcutle; model degerlendirmesinde yanlis alarm testi icin."""
+    from astropy.io.fits import Header
+    from astropy.wcs import WCS
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    yol = os.path.join(a.out, "karistirici.csv")
+    if not os.path.exists(yol):
+        print("karistirici.csv yok"); return
+    kt = pd.read_csv(yol)
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    al = al[al.tarama.isin(list(HA_TARAMA))].reset_index(drop=True)
+    ck = SkyCoord(kt.ra.values * u.deg, kt.dec.values * u.deg)
+    ca = SkyCoord(al.ra.values * u.deg, al.dec.values * u.deg)
+    ik, ia, _, _ = ca.search_around_sky(ck, NPIX * PIX * 0.75 * u.arcsec)
+    satir = []
+    for i in np.unique(ia):
+        s = al.iloc[i]
+        z = np.load(os.path.join(a.out, "goruntu", s.alan + ".npz"))
+        img = z["img"].astype(np.float32); img = np.where(np.isfinite(img), img, np.nan)
+        w = WCS(Header.fromstring(str(z["wcs"]))); ex = ha_fazlasi(img)
+        for k in ik[ia == i]:
+            x0, y0 = (float(v) for v in w.world_to_pixel(ck[k]))
+            if not (4 < x0 < NPIX - 4 and 4 < y0 < NPIX - 4):
+                continue
+            xt, yt, tsnr = tepe_bul(ex, x0, y0, a.konum_ara_iyi / PIX, 1.5)
+            x, y = (xt, yt) if tsnr >= a.tepe_esik else (x0, y0)
+            sn = gorunurluk(ex[None], x, y, 3)[0]
+            satir.append({"alan": s.alan, "bolum": s.bolum, "tarama": s.tarama, "ad": kt.main_id[k],
+                          "otype": kt.otype[k], "sinif": "pn_aday" if kt.otype[k] == "PN?" else "karistirici",
+                          "x": round(x, 2), "y": round(y, 2), "snr": sn})
+    K = pd.DataFrame(satir)
+    K["katman"] = np.where(K.snr >= a.esik_a, "A", np.where((K.snr >= a.esik_b) | K.snr.isna(), "B", "C"))
+    K.to_csv(os.path.join(a.out, "etiketler_karistirici.csv"), index=False)
+    print("karistirici etiket:", len(K))
+    print(K.groupby(["bolum", "sinif", "katman"]).size().unstack(fill_value=0))
+
+
 def etiket(a):
     from astropy.io.fits import Header
     from astropy.wcs import WCS
@@ -439,6 +607,7 @@ def etiket(a):
     for s in al[al.tarama.isin(list(TARAMALAR))].itertuples():
         z = np.load(os.path.join(a.out, "goruntu", s.alan + ".npz"))
         img = z["img"].astype(np.float32); w = WCS(Header.fromstring(str(z["wcs"])))
+        img = np.where(np.isfinite(img), img, np.nan)
         kus = kusur_haritasi(img); alan_kusur[s.alan] = float(kus.mean())
         np.save(os.path.join(a.out, "goruntu", s.alan + "_kusur.npy"), kus)
         ha = s.tarama in HA_TARAMA
@@ -451,6 +620,8 @@ def etiket(a):
             if not (-r < x0 < NPIX + r and -r < y0 < NPIX + r):
                 continue
             x, y, kayma = x0, y0, 0.0
+            cap_bilinmiyor = tum.cap[j] <= 0
+            r_sn = np.nan
             if ha:
                 kk = tum.konum_kaynagi[j]
                 ara = (a.konum_ara_iyi / PIX) if kk in ("simbad", "gaia_cs", "hash") else r_ara
@@ -461,21 +632,33 @@ def etiket(a):
                 sn = gorunurluk(ex[None], x, y, r)[0]
                 if not np.isfinite(sn):  # doymus/parlak cekirdek: Ha bandinin kendisine bak
                     sn = gorunurluk(img[0:1], x, y, r)[0]
+                if cap_bilinmiyor and np.isfinite(sn) and sn >= a.esik_b:
+                    r = cap_olc(ex, x, y, r)
+                    sn2 = gorunurluk(ex[None], x, y, r)[0]
+                    sn = sn2 if np.isfinite(sn2) else sn
+                r_sn = gorunurluk(img[1:2], x, y, max(r, 2.5))[0]
             else:  # PS1: Halpha yok, r bandi (yildiz karisabilir; guven dusuk)
                 sn = gorunurluk(img[1:2], x, y, r)[0]
             bi, bj = int(np.clip(y // 32, 0, kus.shape[0] - 1)), int(np.clip(x // 32, 0, kus.shape[1] - 1))
             satirlar.append({"alan": s.alan, "bolum": s.bolum, "tarama": s.tarama, "ad": tum.ad[j],
                              "durum": tum.durum[j], "konum_kaynagi": tum.konum_kaynagi[j], "x_kat": round(x0, 2), "y_kat": round(y0, 2),
                              "x": round(x, 2), "y": round(y, 2), "kayma_yaysn": round(kayma, 2),
-                             "cap_px": round(float(tum.cap_px[j]), 2), "snr": sn, "ha_puani": ha,
+                             "cap_px": round(float(2 * r), 2), "cap_olculdu": bool(cap_bilinmiyor and ha),
+                             "snr": sn, "r_snr": r_sn, "ha_puani": ha,
                              "kusurlu": bool(kus[bi, bj]),
                              "kenar": not (r < x < NPIX - r and r < y < NPIX - r)})
     e = pd.DataFrame(satirlar)
     e["katman"] = np.where(e.snr >= a.esik_a, "A", np.where((e.snr >= a.esik_b) | e.snr.isna(), "B", "C"))
     e.loc[(e.kenar | e.kusurlu) & (e.katman == "A"), "katman"] = "B"  # kenardan tasan / kusurlu blok: yoksay
     e.loc[~e.ha_puani & (e.katman == "A"), "katman"] = "B"  # Halpha'siz PS1 etiketi dogrulanamaz: yoksay
+    # supheli: katalogdan capindan ve 3"'den fazla kaymis -> baska nesneye kaymis olabilir
+    e["buyuk_kayma"] = (e.kayma_yaysn > 3) & (e.kayma_yaysn > e.cap_px * PIX)
+    # supheli: r bandinda cok parlak, Ha fazlasi gorece zayif -> yildiz olabilir
+    e["yildiz_supheli"] = (e.r_snr > 50) & (e.snr / e.r_snr.clip(lower=1) < 0.3)
+    e.loc[(e.buyuk_kayma | e.yildiz_supheli) & (e.katman == "A"), "katman"] = "B"
     e["b_nedeni"] = np.where(e.katman != "B", "", np.where(e.snr < a.esik_a, "snr",
-                             np.where(~e.ha_puani, "ps1", np.where(e.kenar, "kenar", "kusur"))))
+                             np.where(~e.ha_puani, "ps1", np.where(e.kenar, "kenar", np.where(
+                                 e.kusurlu, "kusur", np.where(e.buyuk_kayma, "buyuk_kayma", "yildiz_supheli"))))))
     print("B nedeni:", e[e.katman == "B"].b_nedeni.value_counts().to_dict())
     e.to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
     al["kusur_orani"] = al.alan.map(alan_kusur)
@@ -539,6 +722,10 @@ def onizle(a):
     rng = np.random.default_rng(1)
     gruplar = {"A": ok[ok.alan.isin(e[e.katman == "A"].alan)], "B": ok[ok.alan.isin(e[e.katman == "B"].alan)],
                "C": ok[ok.alan.isin(e[e.katman == "C"].alan)], "negatif": ok[ok.tur == "negatif"]}
+    kp_ = os.path.join(a.out, "etiketler_karistirici.csv")
+    K = pd.read_csv(kp_) if os.path.exists(kp_) else pd.DataFrame(columns=["alan", "x", "y", "katman", "otype", "snr"])
+    if (ok.tur == "zor").any():
+        gruplar["zor_negatif"] = ok[(ok.tur == "zor") & ok.alan.isin(K[K.katman == "A"].alan)]
     for g, df in gruplar.items():
         sec = df.sample(n=min(16, len(df)), random_state=1) if len(df) else df
         if not len(sec):
@@ -562,9 +749,13 @@ def onizle(a):
                                          color=renk[t.katman], lw=1.5))
                 axi.text(t.x, t.y + t.cap_px / 2 + 10, f"{t.ad} SNR {t.snr:.0f}", color=renk[t.katman],
                          fontsize=7, ha="center")
+            for t in K[K.alan == s.alan].itertuples():
+                axi.add_patch(plt.Rectangle((t.x - 8, t.y - 8), 16, 16, fill=False,
+                                            color="cyan" if t.katman == "A" else "gray", lw=1.2))
+                axi.text(t.x, t.y - 16, f"{t.otype} {t.snr:.0f}", color="cyan", fontsize=6, ha="center")
             axi.set_title(f"{s.alan} [{s.tarama}] {s.bolum}", fontsize=9)
         fig.suptitle(f"PN pilotu - {g} ({len(df)} alan) | yesil=A gorunur, sari=B sinirda/kenar, kirmizi=C "
-                     f"gorunmez | x=katalog konumu, cizgi=duzeltme, mor tarama=mozaik kusuru | R=Ha (PS1'de g), G=r, B=i | {NPIX}px x {PIX}\"", fontsize=12)
+                     f"gorunmez | camgobegi kare=PN olmayan Ha kaynagi | x=katalog konumu, cizgi=duzeltme, mor tarama=mozaik kusuru | R=Ha (PS1'de g), G=r, B=i | {NPIX}px x {PIX}\"", fontsize=12)
         fig.tight_layout(); fig.savefig(os.path.join(od, f"ornek_{g}.jpg"), dpi=70); plt.close(fig)
     # SNR dagilimi
     fig, axs = plt.subplots(1, 2, figsize=(12, 4))
@@ -581,14 +772,18 @@ def onizle(a):
             "bolum_katman": {k: v for k, v in e.groupby("bolum").katman.value_counts().unstack(fill_value=0).T.to_dict().items()},
             "esik": {"A": a.esik_a, "B": a.esik_b},
             "konum_duzeltilen": int((e.kayma_yaysn > 0).sum()), "medyan_kayma_yaysn": float(e[e.kayma_yaysn > 0].kayma_yaysn.median()),
-            "kusurlu_etiket": int(e.kusurlu.sum()), "kusurlu_alan": int((al.kusur_orani > 0.1).sum()), "piksel": PIX, "boyut": NPIX}
+            "kusurlu_etiket": int(e.kusurlu.sum()), "kusurlu_alan": int((al.kusur_orani > 0.1).sum()),
+            "b_nedeni": e[e.katman == "B"].b_nedeni.value_counts().to_dict() if "b_nedeni" in e else {},
+            "karistirici_katman": K.groupby(["bolum", "katman"]).size().unstack(fill_value=0).to_dict() if len(K) else {},
+            "zor_alan": int((ok.tur == "zor").sum()), "bozuk_alan": int((al.tarama == "bozuk").sum()),
+            "not": "Merkez onyargisi: egitimde rastgele kirpma (512 -> 384, PN kesitin her yerine dusebilir) kullanilmali.", "piksel": PIX, "boyut": NPIX}
     json.dump(ozet, open(os.path.join(a.out, "ozet.json"), "w"), indent=1, default=int)
     print(json.dumps(ozet, indent=1, default=int))
 
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("adim", choices=["hedef", "indir", "etiket", "bolum", "onizle", "hepsi"])
+    p.add_argument("adim", choices=["hedef", "indir", "temizle", "zor_negatif", "etiket", "karistirici_etiket", "bolum", "onizle", "hepsi"])
     p.add_argument("--acker", required=True)
     p.add_argument("--hash", help="HASH PN disa aktarim CSV'si (istege bagli)")
     p.add_argument("--out", required=True)
@@ -602,6 +797,9 @@ def main():
     p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
     p.add_argument("--konum-guncelle", action="store_true",
                    help="konumlari Gaia merkez yildizi (Chornay & Walton 2021) + SIMBAD ile iyilestir")
+    p.add_argument("--hiza-max", type=int, default=10, help="temizle: bu kadar piksele kadar bant kaymasi hizalanir")
+    p.add_argument("--zor-sayi", type=int, default=1500, help="zor negatif alan sayisi")
+    p.add_argument("--zor-tur-basina", type=int, default=450)
     p.add_argument("--test-hedef", type=int, default=320, help="bolum adimi: testte en az bu kadar A katmanli PN")
     p.add_argument("--dogrulama-hedef", type=int, default=200)
     p.add_argument("--simbad-pn", action="store_true", help="SIMBAD'daki tum PN'leri kataloga ekle")
