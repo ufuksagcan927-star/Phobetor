@@ -62,6 +62,10 @@ def main():
     run = Path(a.run)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, cfg, s = load_model(run / "en_iyi.pt", device)
+    cc = json.loads((Path(a.cache) / "config.json").read_text(encoding="utf-8"))
+    for k in ("buyuk_nesne_esleme", "ignore_radius_px", "match_radius_px", "match_size_frac"):
+        if k in cc:
+            cfg[k] = cc[k]
     thr = thresholds(run, cfg, s)[0]
     split = CacheSplit(a.cache, a.split)
     res = evaluate_split(model, split, cfg, device)

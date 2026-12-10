@@ -4,6 +4,7 @@ dogrudan egitim onbellegine cevirir (FITS'e yazmadan). Bicim prepare.py ile ayni
 
     python pn_hazirla.py --veri <pn_pilot klasoru> --config configs/pn_v4.json --cache cache/pn_v4
 
+Ayni nesneye dusen yinelenen etiketler birlestirilir (data/pn_pilot.yinelenen_birlestir).
 Etiket kurali: A katmani PN -> 'pn'; B/C katmani PN ve SIMBAD 'PN?' adaylari -> 'yok_say'.
 PN olmayan Ha kaynaklari etiketlenmez (arka plan). Mozaik kusuru bloklari (32 px) KUSUR bayragi olur.
 """
@@ -57,6 +58,12 @@ def main():
     al = pd.read_csv(v / "hedefler.csv")
     al = al[al.tarama.isin(["iphas", "vphas"]) & al.bolum.isin(list(BOLUM))]
     e = pd.read_csv(v / "etiketler.csv")
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "data"))
+    from pn_pilot import yinelenen_birlestir
+    n0 = int((e.katman == "A").sum())
+    e, n_yin = yinelenen_birlestir(e)
+    print(f"yinelenen etiket atildi: {n_yin} (A: {n0} -> {int((e.katman == 'A').sum())})", flush=True)
     e["sinif"] = np.where(e.katman == "A", "pn", "yok_say")
     k = pd.read_csv(v / "etiketler_karistirici.csv")
     k = k[k.sinif == "pn_aday"].assign(sinif="yok_say", cap_px=np.nan)

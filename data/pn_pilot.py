@@ -650,6 +650,26 @@ def karistirici_etiket(a):
     print(K.groupby(["bolum", "sinif", "katman"]).size().unstack(fill_value=0))
 
 
+def yinelenen_birlestir(e, min_px=4.0, oran=0.3):
+    """Ayni alanda ayni nesneye dusen etiketleri birlestir (katalogda iki adla kayitli PN; konum duzeltmesi ikisini
+    de ayni Ha tepesine tasir). Sira: A > B > C, sonra Acker konumu olan, sonra yuksek SNR. Uzaklik esigi
+    max(min_px, oran x cap). Donus: (temiz tablo, atilan satir sayisi)."""
+    if not len(e):
+        return e, 0
+    sira = {"A": 0, "B": 1, "C": 2}
+    e = e.assign(_k=e.katman.map(sira).fillna(3), _s=-e.snr.fillna(-1)).sort_values(["alan", "_k", "_s"])
+    tut = []
+    for _, g in e.groupby("alan", sort=False):
+        xs, ys, rs = [], [], []
+        for i, r in zip(g.index, g.itertuples()):
+            rad = max(min_px, oran * (r.cap_px if r.cap_px == r.cap_px else 0))
+            if any(np.hypot(r.x - x, r.y - y) < max(rad, rr) for x, y, rr in zip(xs, ys, rs)):
+                continue
+            tut.append(i); xs.append(r.x); ys.append(r.y); rs.append(rad)
+    out = e.loc[tut].drop(columns=["_k", "_s"]).sort_index()
+    return out, len(e) - len(out)
+
+
 def etiket(a):
     from astropy.io.fits import Header
     from astropy.wcs import WCS
@@ -716,6 +736,8 @@ def etiket(a):
     e["b_nedeni"] = np.where(e.katman != "B", "", np.where(e.snr < a.esik_a, "snr",
                              np.where(~e.ha_puani, "ps1", np.where(e.kenar, "kenar", np.where(
                                  e.kusurlu, "kusur", np.where(e.buyuk_kayma, "buyuk_kayma", "yildiz_supheli"))))))
+    e, n_yin = yinelenen_birlestir(e)
+    print(f"ayni nesneye dusen yinelenen etiket atildi: {n_yin}")
     print("B nedeni:", e[e.katman == "B"].b_nedeni.value_counts().to_dict())
     e.to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
     al["kusur_orani"] = al.alan.map(alan_kusur)

@@ -398,6 +398,14 @@ def match(det, lab, cfg):
     itree = cKDTree(np.stack([lab["x"][q], lab["y"][q]], 1)) if q.any() else None
     ir = max(float(cfg["match_radius_px"]), float(cfg["ignore_radius_px"]))
     taken = np.zeros(len(p), bool)
+    # istege bagli (cfg['buyuk_nesne_esleme']): buyuk nesnelerde (bulutsu) yok sayma yaricapi boyuta gore buyur, ve
+    # zaten bulunmus bir nesnenin icine dusen ikinci tespit yanlis sayilmaz (ayni nesne, merkez belirsiz)
+    buyuk = bool(cfg.get("buyuk_nesne_esleme")) and bool(cfg.get("size_col"))
+    if buyuk:
+        isz = _size(lab)[q] if q.any() else np.zeros(0, np.float32)
+        irr = np.where(np.isfinite(isz), np.maximum(ir, 0.5 * isz), ir).astype(np.float32)
+        ixy = np.stack([lab["x"][q], lab["y"][q]], 1) if q.any() else np.zeros((0, 2), np.float32)
+        prr = np.where(np.isfinite(sz), np.maximum(pr, 0.5 * sz), pr).astype(np.float32) if len(p) else pr
     for j in order:
         x, y = float(det[j, 0]), float(det[j, 1])
         if tree is not None:
@@ -411,6 +419,12 @@ def match(det, lab, cfg):
                     taken[k] = True
                     tgt[j] = p[k]
                     continue
+        if buyuk:
+            if len(ixy) and (np.hypot(ixy[:, 0] - x, ixy[:, 1] - y) <= irr).any():
+                ign[j] = True
+            elif len(p) and (taken & (np.hypot(px - x, py - y) <= prr)).any():
+                ign[j] = True
+            continue
         if itree is not None and itree.query_ball_point([x, y], ir):
             ign[j] = True
     return dict(tgt=tgt, ign=ign)
