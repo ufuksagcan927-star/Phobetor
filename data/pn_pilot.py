@@ -554,6 +554,27 @@ def zor_negatif(a):
           cand.otype.value_counts().to_dict())
 
 
+def cakisma(a):
+    """Farkli bolumlerde olup ortusen alan ciftlerinde, sonradan eklenen alani (zor > negatif > pn) digerinin
+    bolumune tasi. Boylece ayni piksel iki bolumde bulunmaz."""
+    from astropy.coordinates import SkyCoord
+    import astropy.units as u
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    c = SkyCoord(al.ra.values * u.deg, al.dec.values * u.deg)
+    once = {"pn": 0, "negatif": 1, "zor": 2}
+    for tur in range(3):
+        i1, i2, _, _ = c.search_around_sky(c, NPIX * PIX * 1.42 * u.arcsec)
+        n = 0
+        for x, y in zip(i1, i2):
+            if x < y and al.bolum[x] != al.bolum[y]:
+                tasi, kal = (y, x) if once.get(al.tur[y], 0) >= once.get(al.tur[x], 0) else (x, y)
+                al.loc[tasi, "bolum"] = al.bolum[kal]; n += 1
+        if not n:
+            break
+    al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
+    print("cakisma: tasinan alan", n, "| bolum:", al.bolum.value_counts().to_dict())
+
+
 def karistirici_etiket(a):
     """Tum alanlarda PN olmayan Ha kaynaklarini ayri bir etiket dosyasina yaz (sinif 'karistirici'; 'PN?' ->
     'pn_aday', yok sayilir). Gorunurluk PN'lerle ayni olcutle; model degerlendirmesinde yanlis alarm testi icin."""
@@ -783,7 +804,7 @@ def onizle(a):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("adim", choices=["hedef", "indir", "temizle", "zor_negatif", "etiket", "karistirici_etiket", "bolum", "onizle", "hepsi"])
+    p.add_argument("adim", choices=["hedef", "indir", "temizle", "zor_negatif", "cakisma", "etiket", "karistirici_etiket", "bolum", "onizle", "hepsi"])
     p.add_argument("--acker", required=True)
     p.add_argument("--hash", help="HASH PN disa aktarim CSV'si (istege bagli)")
     p.add_argument("--out", required=True)
