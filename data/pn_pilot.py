@@ -488,6 +488,33 @@ def etiket(a):
     print("kusurlu alan (>%10 blok):", int((al.kusur_orani > 0.1).sum()), "/", int(al.kusur_orani.notna().sum()))
 
 
+# ---------------------------------------------------------------- bolum
+def bolum(a):
+    """Bolumleri goruntuleri yeniden indirmeden yeniden kur: 15 derecelik boylam dilimleri rastgele sirayla
+    teste eklenir, testte en az --test-hedef A katmanli PN olana kadar; sonra dogrulamaya, en az --dogrulama-hedef."""
+    al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
+    e = pd.read_csv(os.path.join(a.out, "etiketler.csv"))
+    l, _ = galaktik(al.ra.values, al.dec.values)
+    al["dilim"] = (l // 15).astype(int)
+    e["dilim"] = e.alan.map(dict(zip(al.alan, al.dilim)))
+    a_say = e[e.katman == "A"].groupby("dilim").size().reindex(range(24), fill_value=0)
+    sira = list(np.random.default_rng(7).permutation(24))
+    bol = {d: "egitim" for d in range(24)}
+    for hedef_ad, hedef_n in (("test", a.test_hedef), ("dogrulama", a.dogrulama_hedef)):
+        n = 0
+        while n < hedef_n and sira:
+            d = sira.pop(0)
+            if a_say[d] == 0:
+                continue
+            bol[d] = hedef_ad; n += int(a_say[d])
+    al["bolum"] = al.dilim.map(bol); e["bolum"] = e.dilim.map(bol)
+    al.drop(columns="dilim").to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
+    e.drop(columns="dilim").to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
+    print("dilimler:", {k: sorted(d for d, v in bol.items() if v == k) for k in ("test", "dogrulama")})
+    print("bolum x katman:\n", e.groupby(["bolum", "katman"]).size().unstack(fill_value=0))
+    print("alan bolum:", al.bolum.value_counts().to_dict())
+
+
 # ---------------------------------------------------------------- onizle
 def rgb(img):
     out = []
@@ -559,7 +586,7 @@ def onizle(a):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("adim", choices=["hedef", "indir", "etiket", "onizle", "hepsi"])
+    p.add_argument("adim", choices=["hedef", "indir", "etiket", "bolum", "onizle", "hepsi"])
     p.add_argument("--acker", required=True)
     p.add_argument("--hash", help="HASH PN disa aktarim CSV'si (istege bagli)")
     p.add_argument("--out", required=True)
@@ -573,6 +600,8 @@ def main():
     p.add_argument("--tepe-esik", type=float, default=5.0, help="duzeltme icin en dusuk Ha tepe SNR'si")
     p.add_argument("--konum-guncelle", action="store_true",
                    help="konumlari Gaia merkez yildizi (Chornay & Walton 2021) + SIMBAD ile iyilestir")
+    p.add_argument("--test-hedef", type=int, default=320, help="bolum adimi: testte en az bu kadar A katmanli PN")
+    p.add_argument("--dogrulama-hedef", type=int, default=200)
     p.add_argument("--simbad-pn", action="store_true", help="SIMBAD'daki tum PN'leri kataloga ekle")
     p.add_argument("--konum-ara-iyi", type=float, default=6.0,
                    help="SIMBAD/Gaia/HASH konumlu PN'ler icin duzeltme yaricapi (\")")
