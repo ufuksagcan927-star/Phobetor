@@ -472,7 +472,8 @@ def yildizlar(x, n=150, kenar=16):
 def bant_kaymasi(img, ref=1, k=0, maxk=40):
     """k kanalinin ref kanalina gore kaymasi (dy, dx), yildiz konumu oylamasiyla: iki kanaldaki parlak yildizlar
     arasindaki tum konum farklarindan en cok tekrar edeni. Bulutsu ya da yaygin Ha yayilimi sonucu bozmaz.
-    guc = oy / yildiz sayisi (0-1); guc < 0.3 ya da oy < 8 ise kayma 'belirsiz' sayilir ve [0, 0] doner."""
+    guc = oy / yildiz sayisi (0-1); guc < 0.3 ya da oy < 8 ise kayma 'belirsiz' sayilir ve [0, 0] doner.
+    Yildizlarin en az %30'u kaydirmadan eslesiyorsa alan hizali sayilir."""
     a, b = yildizlar(img[k]), yildizlar(img[ref])
     if len(a) < 8 or len(b) < 8:
         return [0, 0], 0.0
@@ -480,6 +481,9 @@ def bant_kaymasi(img, ref=1, k=0, maxk=40):
     d = d[(np.abs(d) <= maxk).all(1)]
     if not len(d):
         return [0, 0], 0.0
+    m0 = (np.abs(d) <= 1.5).all(1).sum() / min(len(a), len(b))
+    if m0 >= 0.3:  # yildizlarin cogu zaten ust uste: hizali (baska bir tekrar eden fark, ornegin satir kusuru, yaniltmasin)
+        return [0, 0], float(m0)
     r = np.round(d).astype(int)
     u, c = np.unique(r, axis=0, return_counts=True)
     oy = np.array([c[(np.abs(u - v) <= 1).all(1)].sum() for v in u])
