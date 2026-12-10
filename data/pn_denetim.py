@@ -41,16 +41,9 @@ def alan_ozellik(z, kus):
     f["inf_piksel"] = int(np.isinf(raw).sum())  # float16 tasmasi (>65504)
     f["nan_piksel"] = int(np.isnan(raw).sum())
     f["bos_kanal"] = int(sum(np.nanstd(img[k]) == 0 for k in range(3)))
-    # bant hizasi: Ha ve r arasinda capraz korelasyonla kayma (piksel)
+    # bant hizasi: Ha ve i kanallarinin r'ye gore kaymasi (yildiz konumu oylamasi, pn_pilot.bant_kaymasi)
     try:
-        a0 = np.nan_to_num(img[0]); a1 = np.nan_to_num(img[1])
-        a0 = np.clip(a0 - np.percentile(a0, 99.5), 0, None); a1 = np.clip(a1 - np.percentile(a1, 99.5), 0, None)  # yalniz yildizlar
-        c = 128
-        A_ = np.fft.fft2(a0[c:-c, c:-c]); B_ = np.fft.fft2(a1[c:-c, c:-c])
-        xc = np.fft.ifft2(A_ * np.conj(B_)).real
-        j = np.unravel_index(np.argmax(xc), xc.shape)
-        sh = [(v if v < n / 2 else v - n) for v, n in zip(j, xc.shape)]
-        f["bant_kaymasi_px"] = float(np.hypot(*sh))
+        f["bant_kaymasi_px"] = float(max(np.hypot(*P.bant_kaymasi(img, 1, k)[0]) for k in (0, 2)))
     except Exception:
         f["bant_kaymasi_px"] = np.nan
     # yildiz sayisi: r bandinda 5 sigma ustu yerel tepeler (3x3 maksimum)

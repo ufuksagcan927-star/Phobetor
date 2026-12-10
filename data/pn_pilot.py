@@ -448,23 +448,55 @@ def cap_olc(ex, x, y, r0, r_max=30.0):
     return float(r_son)
 
 
-def bant_kaymasi(img, ref=1, k=0, kenar=96):
-    """Yildiz piksellerinin capraz korelasyonuyla k kanalinin ref kanalina gore tam sayi kaymasi (dy, dx)."""
-    def yildiz(x):
-        x = np.nan_to_num(x[kenar:-kenar, kenar:-kenar])
-        return np.clip(x - np.percentile(x, 99.5), 0, None)
-    A_, B_ = np.fft.fft2(yildiz(img[k])), np.fft.fft2(yildiz(img[ref]))
-    xc = np.fft.ifft2(A_ * np.conj(B_)).real
-    j = np.unravel_index(np.argmax(xc), xc.shape)
-    guc = xc.max() / (np.sqrt((np.abs(A_) ** 2).sum() * (np.abs(B_) ** 2).sum()) / xc.size + 1e-12)
-    return [int(v if v < n / 2 else v - n) for v, n in zip(j, xc.shape)], float(guc)
+def yildizlar(x, n=150, kenar=16):
+    """Parlak nokta kaynaklarin alt piksel konumlari (y, x): 7x7 yerel tepe, > medyan + 8 sigma, en parlak n tanesi."""
+    from scipy.ndimage import maximum_filter
+    x = x.astype(np.float32)
+    fin = np.isfinite(x)
+    if fin.mean() < 0.2:
+        return np.zeros((0, 2))
+    med = np.median(x[fin]); sg = 1.4826 * np.median(np.abs(x[fin] - med)) + 1e-9
+    x = np.where(fin, x, med)
+    tep = (x == maximum_filter(x, 7)) & (x > med + 8 * sg)
+    tep[:kenar] = tep[-kenar:] = False; tep[:, :kenar] = tep[:, -kenar:] = False
+    ys, xs = np.nonzero(tep)
+    if len(ys) > n:
+        o = np.argsort(x[ys, xs])[::-1][:n]; ys, xs = ys[o], xs[o]
+    out = []
+    for y, xx in zip(ys, xs):
+        w = np.clip(x[y - 1:y + 2, xx - 1:xx + 2] - med, 0, None); t = w.sum() + 1e-9
+        out.append((y + (w.sum(1) * [-1, 0, 1]).sum() / t, xx + (w.sum(0) * [-1, 0, 1]).sum() / t))
+    return np.array(out).reshape(-1, 2)
+
+
+def bant_kaymasi(img, ref=1, k=0, maxk=40):
+    """k kanalinin ref kanalina gore kaymasi (dy, dx), yildiz konumu oylamasiyla: iki kanaldaki parlak yildizlar
+    arasindaki tum konum farklarindan en cok tekrar edeni. Bulutsu ya da yaygin Ha yayilimi sonucu bozmaz.
+    guc = oy / yildiz sayisi (0-1); guc < 0.3 ya da oy < 8 ise kayma 'belirsiz' sayilir ve [0, 0] doner."""
+    a, b = yildizlar(img[k]), yildizlar(img[ref])
+    if len(a) < 8 or len(b) < 8:
+        return [0, 0], 0.0
+    d = (a[:, None, :] - b[None, :, :]).reshape(-1, 2)
+    d = d[(np.abs(d) <= maxk).all(1)]
+    if not len(d):
+        return [0, 0], 0.0
+    r = np.round(d).astype(int)
+    u, c = np.unique(r, axis=0, return_counts=True)
+    oy = np.array([c[(np.abs(u - v) <= 1).all(1)].sum() for v in u])
+    tepe = u[np.argmax(oy)]
+    yak = d[(np.abs(d - tepe) <= 1.5).all(1)]
+    sec = np.median(yak, axis=0)
+    guc = len(yak) / min(len(a), len(b))
+    if guc < 0.3 or len(yak) < 8:
+        return [0, 0], float(guc)
+    return [int(round(sec[0])), int(round(sec[1]))], float(guc)
 
 
 def temizle(a):
     """Goruntu kaydini duzelt (yeniden indirmeden): float16 tasmasi (inf) -> kanalin en buyuk sonlu degeri
     (doyma); Ha ve i bantlarini r'ye hizala (<= --hiza-max px); daha buyuk kaymali alanlar 'bozuk' olur."""
     al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
-    kay = {}
+    kay, guc = {}, {}
     n_inf = n_hiza = n_boz = 0
     for s in al[al.tarama.isin(list(TARAMALAR))].itertuples():
         yol = os.path.join(a.out, "goruntu", s.alan + ".npz")
@@ -475,9 +507,9 @@ def temizle(a):
             for k in range(3):
                 fin = img[k][np.isfinite(img[k])]
                 img[k][np.isinf(img[k])] = fin.max() if len(fin) else np.nan
-        kmax = 0
+        kmax = 0; gmin = 1.0
         for k in (0, 2):
-            (dy, dx), _ = bant_kaymasi(img, 1, k)
+            (dy, dx), g_ = bant_kaymasi(img, 1, k); gmin = min(gmin, g_)
             m = max(abs(dy), abs(dx)); kmax = max(kmax, m)
             if 0 < m <= a.hiza_max:
                 img[k] = np.roll(img[k], (-dy, -dx), axis=(0, 1))
@@ -489,10 +521,10 @@ def temizle(a):
             n_hiza += 1
         if kmax > a.hiza_max:
             n_boz += 1
-        kay[s.alan] = kmax
+        kay[s.alan] = kmax; guc[s.alan] = gmin
         if ninf or 0 < kmax <= a.hiza_max:
             np.savez_compressed(yol, img=np.clip(img, -65000, 65000).astype(np.float16), **meta)
-    al["bant_kaymasi_px"] = al.alan.map(kay)
+    al["bant_kaymasi_px"] = al.alan.map(kay); al["kayma_guc"] = al.alan.map(guc)
     al.loc[al.bant_kaymasi_px > a.hiza_max, "tarama"] = "bozuk"
     al.to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
     print(f"temizle: inf duzeltilen {n_inf}, hizalanan {n_hiza}, bozuk (>{a.hiza_max}px) {n_boz} alan")
