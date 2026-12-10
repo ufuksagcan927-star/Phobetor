@@ -5,6 +5,7 @@ dogrudan egitim onbellegine cevirir (FITS'e yazmadan). Bicim prepare.py ile ayni
     python pn_hazirla.py --veri <pn_pilot klasoru> --config configs/pn_v4.json --cache cache/pn_v4
 
 Ayni nesneye dusen yinelenen etiketler birlestirilir (data/pn_pilot.yinelenen_birlestir).
+Genis PN'lerde (cap >= 15 px) etiket Ha fazlasinin agirlik merkezine alinir (data/pn_pilot.merkez_bul).
 Etiket kurali: A katmani PN -> 'pn'; B/C katmani PN ve SIMBAD 'PN?' adaylari -> 'yok_say'.
 PN olmayan Ha kaynaklari etiketlenmez (arka plan). Mozaik kusuru bloklari (32 px) KUSUR bayragi olur.
 """
@@ -16,7 +17,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+import sys
+
 from common import IGN, load_config, mask_unseen_positives, normalize, read_labels
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "data"))
 
 BOLUM = {"egitim": "train", "dogrulama": "val", "test": "test"}
 
@@ -36,14 +41,25 @@ def bir(job):
         flag = np.kron(kus, np.ones((b, b), np.int64))[: img.shape[1], : img.shape[2]]
     x, valid, flagged = normalize([img[0], img[1], img[2]], None, flag, cfg)
     lp = out / "etiket" / f"{alan}.csv"
-    pd.DataFrame(et, columns=["x", "y", "sinif", "cap_px", "snr", "ad"]).to_csv(lp, index=False)
+    d = pd.DataFrame(et, columns=["x", "y", "sinif", "cap_px", "snr", "ad", "x_kat", "y_kat"])
+    kay = []
+    if len(d) and (d.sinif != "karistirici").any():
+        from pn_pilot import ha_fazlasi, merkez_bul
+        ex = ha_fazlasi(img)
+        for i, r in d.iterrows():
+            nx, ny, ok = merkez_bul(ex, r.x, r.y, r.cap_px, r.x_kat, r.y_kat)
+            if ok:
+                kay.append(dict(alan=alan, ad=r.ad, sinif=r.sinif, cap_px=r.cap_px, x_eski=r.x, y_eski=r.y, x=nx, y=ny,
+                                kayma_px=float(np.hypot(nx - r.x, ny - r.y))))
+                d.loc[i, "x"], d.loc[i, "y"] = nx, ny
+    d.drop(columns=["x_kat", "y_kat"]).to_csv(lp, index=False)
     lab, n_un = mask_unseen_positives(read_labels(lp, cfg), valid)
     lab["n_pos_unseen"] = np.int64(n_un)
     np.save(out / f"{alan}.npy", x.astype(np.float16))
     np.save(out / f"{alan}_valid.npy", valid.astype(np.uint8) + flagged.astype(np.uint8))
     np.savez(out / f"{alan}_lab.npz", **lab)
     return dict(name=alan, kok=0, h=int(x.shape[1]), w=int(x.shape[2]), n=int(len(lab["cls"])),
-                n_pos=int((lab["cls"] > 0).sum()), n_ign=int((lab["cls"] == IGN).sum()), n_pos_unseen=int(n_un))
+                n_pos=int((lab["cls"] > 0).sum()), n_ign=int((lab["cls"] == IGN).sum()), n_pos_unseen=int(n_un)), kay
 
 
 def main():
@@ -58,8 +74,6 @@ def main():
     al = pd.read_csv(v / "hedefler.csv")
     al = al[al.tarama.isin(["iphas", "vphas"]) & al.bolum.isin(list(BOLUM))]
     e = pd.read_csv(v / "etiketler.csv")
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "data"))
     from pn_pilot import yinelenen_birlestir
     n0 = int((e.katman == "A").sum())
     e, n_yin = yinelenen_birlestir(e)
@@ -67,8 +81,10 @@ def main():
     e["sinif"] = np.where(e.katman == "A", "pn", "yok_say")
     k = pd.read_csv(v / "etiketler_karistirici.csv")
     k = k[k.sinif == "pn_aday"].assign(sinif="yok_say", cap_px=np.nan)
-    et = pd.concat([e[["alan", "x", "y", "sinif", "cap_px", "snr", "ad"]], k[["alan", "x", "y", "sinif", "cap_px", "snr", "ad"]]])
-    grup = {a_: g[["x", "y", "sinif", "cap_px", "snr", "ad"]].values.tolist() for a_, g in et.groupby("alan")}
+    k = k.assign(x_kat=np.nan, y_kat=np.nan)
+    S = ["x", "y", "sinif", "cap_px", "snr", "ad", "x_kat", "y_kat"]
+    et = pd.concat([e[["alan"] + S], k[["alan"] + S]])
+    grup = {a_: g[S].values.tolist() for a_, g in et.groupby("alan")}
     cache = Path(a.cache)
     cache.mkdir(parents=True, exist_ok=True)
     (cache / "config.json").write_text(json.dumps(cfg, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -76,7 +92,13 @@ def main():
         (cache / split / "etiket").mkdir(parents=True, exist_ok=True)
         jobs = [(s.alan, split, str(v), str(cache), cfg, grup.get(s.alan, [])) for s in al[al.bolum == b].itertuples()]
         with ProcessPoolExecutor(a.workers) as ex:
-            items = list(ex.map(bir, jobs, chunksize=8))
+            sonuc = list(ex.map(bir, jobs, chunksize=8))
+        items = [r[0] for r in sonuc]
+        K_ = pd.DataFrame([k_ for r in sonuc for k_ in r[1]])
+        K_.to_csv(cache / split / "merkez_duzeltme.csv", index=False)
+        if len(K_):
+            print(f"{split}: genis PN merkezi duzeltilen {len(K_)}, kayma px medyan {K_.kayma_px.median():.1f}, "
+                  f"%90 {K_.kayma_px.quantile(0.9):.1f}", flush=True)
         (cache / split / "index.json").write_text(json.dumps(items, indent=0), encoding="utf-8")
         print(f"{split}: {len(items)} goruntu, {sum(i['n_pos'] for i in items)} PN (A), "
               f"{sum(i['n_ign'] for i in items)} yok sayilan, {sum(i['n_pos_unseen'] for i in items)} verisiz pikselde", flush=True)

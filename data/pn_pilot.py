@@ -414,6 +414,37 @@ def kusur_haritasi(img, blok=32, kat=6.0):
     return kus
 
 
+def merkez_bul(ex, x, y, cap, x_kat=None, y_kat=None, min_cap=15.0, tur=6):
+    """Genis (cap >= min_cap px) PN'de etiketi Ha fazlasinin agirlik merkezine al: konum duzeltmesi en parlak
+    noktaya (cogu zaman halkanin kenarina) gider, merkez ise halkanin ortasidir. Katalog konumu capin icindeyse
+    oradan, degilse mevcut etiketten baslanir; pencere 0.6 x cap, 6 tur. Parlaklik degil sekil merkezi alinir
+    (arka plan + 3 sigma ustundeki piksellerin ortalamasi): bir yani parlak halka merkezi kaydirmaz.
+    Sonuc mevcut etiketten en cok 0.6 x cap uzaklasir.
+    Donus: (x, y, duzeltildi_mi)."""
+    from scipy.ndimage import gaussian_filter
+    if not (cap == cap) or cap < min_cap:
+        return x, y, False
+    sm = gaussian_filter(np.nan_to_num(ex), 1.5)
+    bg = np.median(sm); sd = 1.4826 * np.median(np.abs(sm - bg)) + 1e-9
+    w0 = np.clip(sm - bg - 3 * sd, 0, None)
+    cx, cy = x, y
+    if x_kat is not None and x_kat == x_kat and np.hypot(x_kat - x, y_kat - y) < cap:
+        cx, cy = x_kat, y_kat
+    R = 0.6 * cap
+    yy, xx = np.mgrid[:ex.shape[0], :ex.shape[1]]
+    for _ in range(tur):
+        m = np.hypot(xx - cx, yy - cy) <= R
+        w = np.where(m, w0, 0.0)
+        if w.sum() <= 0:
+            return x, y, False
+        w = (w > 0).astype(np.float32)
+        cx, cy = float((w * xx).sum() / w.sum()), float((w * yy).sum() / w.sum())
+    d = np.hypot(cx - x, cy - y)
+    if d > R:
+        cx, cy = x + (cx - x) * R / d, y + (cy - y) * R / d
+    return cx, cy, True
+
+
 def tepe_bul(ex, x, y, r_ara, sig):
     """Katalog konumu cevresinde (r_ara px) duzeltilmis Ha fazlasi tepesi."""
     from scipy.ndimage import gaussian_filter
