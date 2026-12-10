@@ -490,27 +490,29 @@ def etiket(a):
 
 # ---------------------------------------------------------------- bolum
 def bolum(a):
-    """Bolumleri goruntuleri yeniden indirmeden yeniden kur: 15 derecelik boylam dilimleri rastgele sirayla
-    teste eklenir, testte en az --test-hedef A katmanli PN olana kadar; sonra dogrulamaya, en az --dogrulama-hedef."""
+    """Bolumleri goruntuleri yeniden indirmeden yeniden kur: gokyuzu hucreleri (5 derece boylam x enlem isareti)
+    rastgele sirayla teste eklenir, testte en az --test-hedef A katmanli PN olana kadar; sonra dogrulamaya."""
     al = pd.read_csv(os.path.join(a.out, "hedefler.csv"))
     e = pd.read_csv(os.path.join(a.out, "etiketler.csv"))
-    l, _ = galaktik(al.ra.values, al.dec.values)
-    al["dilim"] = (l // 15).astype(int)
+    l, b = galaktik(al.ra.values, al.dec.values)
+    # hucre: 5 derece boylam x galaktik enlem isareti (72 x 2). Bulge cok yogun; kucuk hucre test hedefini asmayi onler
+    al["dilim"] = (l // 5).astype(int) * 2 + (b > 0).astype(int)
     e["dilim"] = e.alan.map(dict(zip(al.alan, al.dilim)))
-    a_say = e[e.katman == "A"].groupby("dilim").size().reindex(range(24), fill_value=0)
-    sira = list(np.random.default_rng(7).permutation(24))
-    bol = {d: "egitim" for d in range(24)}
+    a_say = e[e.katman == "A"].groupby("dilim").size()
+    sira = [d for d in np.random.default_rng(7).permutation(144) if a_say.get(d, 0) > 0]
+    bol = {d: "egitim" for d in range(144)}
     for hedef_ad, hedef_n in (("test", a.test_hedef), ("dogrulama", a.dogrulama_hedef)):
         n = 0
-        while n < hedef_n and sira:
-            d = sira.pop(0)
-            if a_say[d] == 0:
+        for d in list(sira):
+            if n >= hedef_n:
+                break
+            if n + a_say[d] > 1.25 * hedef_n:  # hedefi cok asacak yogun hucreyi atla
                 continue
-            bol[d] = hedef_ad; n += int(a_say[d])
+            bol[d] = hedef_ad; n += int(a_say[d]); sira.remove(d)
     al["bolum"] = al.dilim.map(bol); e["bolum"] = e.dilim.map(bol)
     al.drop(columns="dilim").to_csv(os.path.join(a.out, "hedefler.csv"), index=False)
     e.drop(columns="dilim").to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
-    print("dilimler:", {k: sorted(d for d, v in bol.items() if v == k) for k in ("test", "dogrulama")})
+    print("hucre sayisi:", {k: sum(v == k for v in bol.values()) for k in ("test", "dogrulama")})
     print("bolum x katman:\n", e.groupby(["bolum", "katman"]).size().unstack(fill_value=0))
     print("alan bolum:", al.bolum.value_counts().to_dict())
 
