@@ -53,6 +53,15 @@ def alan_ozellik(z, kus):
         f["bant_kaymasi_px"] = float(np.hypot(*sh))
     except Exception:
         f["bant_kaymasi_px"] = np.nan
+    # yildiz sayisi: r bandinda 5 sigma ustu yerel tepeler (3x3 maksimum)
+    try:
+        from scipy.ndimage import maximum_filter
+        r = np.nan_to_num(img[1]); med = np.median(r); sg = 1.4826 * np.median(np.abs(r - med)) + 1e-9
+        tep = (r == maximum_filter(r, 5)) & (r > med + 5 * sg)
+        f["yildiz_sayisi"] = int(tep.sum())
+        f["derinlik_5sigma"] = float(sg)  # gurultu seviyesi; sig alanlar yuksek
+    except Exception:
+        f["yildiz_sayisi"] = -1
     # doyma: en parlak piksellerin duz tepe yapmasi (ayni degerden cok piksel)
     k1 = img[1][np.isfinite(img[1])]
     tepe = np.max(k1) if len(k1) else 0
@@ -204,6 +213,16 @@ def main():
         mad = F[f"{k}_mad"]; med = mad.median()
         R[f"8_{k}_gurultu_aykiri_alan_(>5x_medyan)"] = int((mad > 5 * med).sum())
     R["8_toplam_alan"] = int(len(F))
+    ys = F.yildiz_sayisi
+    R["8_yildiz_sayisi_dagilimi"] = ys.describe(percentiles=[.01, .05, .25, .5, .75, .95, .99]).round(0).to_dict()
+    R["8_bos_alan_(<30_yildiz)"] = int((ys < 30).sum())
+    R["8_cok_kalabalik_alan_(>3000_yildiz)"] = int((ys > 3000).sum())
+    R["8_bos_alan_ornekleri"] = F[ys < 30].sort_values("yildiz_sayisi").head(12)[["alan", "tarama", "tur", "yildiz_sayisi"]].to_dict("records")
+    R["8_yildiz_sayisi_medyan_PN_vs_negatif"] = F.groupby("tur").yildiz_sayisi.median().to_dict()
+    R["8_yildiz_sayisi_medyan_bolum"] = F.groupby("bolum").yildiz_sayisi.median().to_dict()
+    # bos alandaki A etiketleri
+    bos = set(F[ys < 30].alan)
+    R["8_bos_alandaki_A_etiketi"] = int(e[(e.katman == "A") & e.alan.isin(bos)].shape[0])
     # 9 etiket kalitesi
     A = e[e.katman == "A"]
     R["9_A_etiket"] = int(len(A))
