@@ -9,7 +9,7 @@ Eğitim bu veriyle henüz yapılmadı.
 
 | | Eğitim | Doğrulama | Test | Toplam |
 |---|---|---|---|---|
-| A (görünür PN, eğitim ve ölçüm hedefi) | 1292 | 199 | 325 | 1816 |
+| A (görünür PN, eğitim ve ölçüm hedefi) | 1184 | 171 | 296 | 1651 |
 | B (sınırda / kenarda / kusurlu, yok sayılır) | 357 | 42 | 84 | 483 |
 | C (bu görüntüde görünmeyen PN, kullanılmaz) | 125 | 30 | 31 | 186 |
 | Görünür Hα karıştırıcı (PN olmayan, A katmanı) | 1605 | 117 | 281 | 2003 |
@@ -78,7 +78,7 @@ Bilinen ve kabul edilen durumlar:
 - **Merkez yanlılığı.** Kesitler PN'ye göre alındığı için PN'ler merkeze yakın. Eğitimde rastgele kırpma (512 → 384, PN kırpmanın her yerine düşebilir) kullanılmalı.
 - **Kısa yol AUC 0.68.** En etkili özellik yıldız sayısı: zor negatif kesitler parlak HII bölgelerinde olduğu için daha az yıldız sayılıyor (medyan 429, PN kesitlerinde 1218). Model nesne düzeyinde çalıştığı için etkisi sınırlı, ama karıştırıcılar ayrı sınıf olarak öğretilmeli.
 - **Yıldız yoğunluğu** Galaksi düzleminde doğal olarak 70 ile 3300 arasında değişiyor. Bu gerçek gökyüzü; temizlenmedi.
-- **Katalogda 5″ içinde iki ad taşıyan 882 PN çifti** var (örneklerin çoğu dış gökadalardaki PN'ler, Samanyolu kesitlerine düşmüyor). Etiketlemede aynı konuma iki etiket konmuyor.
+- **Katalogda 5″ içinde iki ad taşıyan 882 PN çifti** var. Bunların bir kısmı Samanyolu kesitlerine düşüyor ve konum düzeltmesi iki adı da aynı Hα tepesine taşıyordu: aynı nesneye iki etiket. İlk eğitim testinde fark edildi; `yinelenen_birlestir` (data/pn_pilot.py) aynı alanda max(4 px, 0.3 × çap) içindeki etiketleri birleştirir (A > B > C, sonra yüksek SNR). 231 etiket atıldı, A sayısı 1816'dan 1651'e indi; tablodaki sayılar birleştirilmiş hâli.
 
 ### Bant kayması ölçümü neden değişti
 İlk yöntem (Hα ile r arasında çapraz korelasyon) parlak bulutsu ve HII ışığına aldanıp 778 kesitte olmayan bir kayma ölçtü; 300 kadarını yanlışlıkla bozuk saydı.
@@ -86,7 +86,7 @@ Yeni yöntem iki bantta parlak yıldızları ayrı ayrı bulur, aralarındaki ko
 `onizleme/kayma_*.jpg` resimlerinde Hα kırmızı, r yeşil: hizalı kesitte yıldızlar sarı görünür.
 
 ## Ölçüt
-Sınıf başına F1 ≥ 0.97, yalnız A etiketleri üzerinde, test bölümünde (325 A, %97'de güven aralığı yaklaşık ±1.9 puan).
+Sınıf başına F1 ≥ 0.97, yalnız A etiketleri üzerinde, test bölümünde (296 A, %97'de güven aralığı yaklaşık ±1.9 puan).
 B etiketleri ne doğru ne yanlış sayılır; C etiketleri kullanılmaz.
 
 ## Yeniden üretmek
