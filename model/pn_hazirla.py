@@ -76,6 +76,7 @@ def main():
     ap.add_argument("--config", required=True)
     ap.add_argument("--cache", required=True)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--yok-say", default="", help="elle incelemede gorunmeyen / goruntu hatali bulunan etiketler (alan, ad): B olur")
     a = ap.parse_args()
     cfg = load_config(a.config)
     v = Path(a.veri)
@@ -86,6 +87,12 @@ def main():
     n0 = int((e.katman == "A").sum())
     e, n_yin = yinelenen_birlestir(e, oran=0.5)
     print(f"yinelenen etiket atildi: {n_yin} (A: {n0} -> {int((e.katman == 'A').sum())})", flush=True)
+    if a.yok_say:
+        ys = pd.read_csv(a.yok_say)
+        anah = set(zip(ys.alan, ys.ad.astype(str)))
+        m = np.array([(al_, str(ad_)) in anah for al_, ad_ in zip(e.alan, e.ad)]) & (e.katman == "A").to_numpy()
+        e.loc[m, "katman"] = "B"
+        print(f"elle yok sayilan A etiketi: {int(m.sum())} / {len(ys)}", flush=True)
     e["sinif"] = np.where(e.katman == "A", "pn", "yok_say")
     k = pd.read_csv(v / "etiketler_karistirici.csv")
     k = k[k.sinif == "pn_aday"].assign(sinif="yok_say", cap_px=np.nan)
