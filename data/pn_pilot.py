@@ -414,34 +414,37 @@ def kusur_haritasi(img, blok=32, kat=6.0):
     return kus
 
 
-def merkez_bul(ex, x, y, cap, x_kat=None, y_kat=None, min_cap=15.0, tur=6):
-    """Genis (cap >= min_cap px) PN'de etiketi Ha fazlasinin agirlik merkezine al: konum duzeltmesi en parlak
-    noktaya (cogu zaman halkanin kenarina) gider, merkez ise halkanin ortasidir. Katalog konumu capin icindeyse
-    oradan, degilse mevcut etiketten baslanir; pencere 0.6 x cap, 6 tur. Parlaklik degil sekil merkezi alinir
-    (arka plan + 3 sigma ustundeki piksellerin ortalamasi): bir yani parlak halka merkezi kaydirmaz.
-    Sonuc mevcut etiketten en cok 0.6 x cap uzaklasir.
+def merkez_bul(ex, x, y, cap, x_kat=None, y_kat=None, min_cap=15.0):
+    """Genis (cap >= min_cap px) PN'de etiketi nesnenin sekil merkezine al: konum duzeltmesi en parlak noktaya
+    (halkali PN'de cogu zaman kenara) gider. Ha fazlasi (1.5 px yumusatilmis) arka plan + 3 sigma ustundeki
+    piksellerden YALNIZ etiketin bulundugu bagli parca alinir (0.75 x cap pencerede); komsu yildiz artiklari ve
+    kalabalik alan gurultusu ayri parca oldugu icin merkezi cekmez. Kompakt PN'de parca tepenin kendisidir,
+    merkez yerinde kalir. Sonuc etiketten en cok 0.6 x cap uzaklasir. x_kat, y_kat kullanilmaz (uyumluluk icin).
     Donus: (x, y, duzeltildi_mi)."""
-    from scipy.ndimage import gaussian_filter
+    from scipy.ndimage import gaussian_filter, label as bagli
     if not (cap == cap) or cap < min_cap:
         return x, y, False
     sm = gaussian_filter(np.nan_to_num(ex), 1.5)
     bg = np.median(sm); sd = 1.4826 * np.median(np.abs(sm - bg)) + 1e-9
-    w0 = np.clip(sm - bg - 3 * sd, 0, None)
-    cx, cy = x, y
-    if x_kat is not None and x_kat == x_kat and np.hypot(x_kat - x, y_kat - y) < cap:
-        cx, cy = x_kat, y_kat
-    R = 0.6 * cap
-    yy, xx = np.mgrid[:ex.shape[0], :ex.shape[1]]
-    for _ in range(tur):
-        m = np.hypot(xx - cx, yy - cy) <= R
-        w = np.where(m, w0, 0.0)
-        if w.sum() <= 0:
-            return x, y, False
-        w = (w > 0).astype(np.float32)
-        cx, cy = float((w * xx).sum() / w.sum()), float((w * yy).sum() / w.sum())
-    d = np.hypot(cx - x, cy - y)
-    if d > R:
-        cx, cy = x + (cx - x) * R / d, y + (cy - y) * R / d
+    R = 0.75 * cap
+    x0, x1 = int(max(0, x - R)), int(min(ex.shape[1], x + R + 1))
+    y0, y1 = int(max(0, y - R)), int(min(ex.shape[0], y + R + 1))
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return x, y, False
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    m = (sm[y0:y1, x0:x1] > bg + 3 * sd) & (np.hypot(xx - x, yy - y) <= R)
+    lab, n = bagli(m)
+    if not n:
+        return x, y, False
+    d = np.where(lab > 0, np.hypot(xx - x, yy - y), np.inf)
+    j = np.unravel_index(np.argmin(d), d.shape)
+    if d[j] > 3:
+        return x, y, False
+    p = lab == lab[j]
+    cx, cy = float(xx[p].mean()), float(yy[p].mean())
+    dd = np.hypot(cx - x, cy - y)
+    if dd > 0.6 * cap:
+        cx, cy = x + (cx - x) * 0.6 * cap / dd, y + (cy - y) * 0.6 * cap / dd
     return cx, cy, True
 
 
