@@ -44,7 +44,7 @@ def bir(job):
     d = pd.DataFrame(et, columns=["x", "y", "sinif", "cap_px", "snr", "ad", "x_kat", "y_kat"])
     kay = []
     if len(d) and (d.sinif != "karistirici").any():
-        from pn_pilot import ha_fazlasi, merkez_bul
+        from pn_pilot import ha_fazlasi, merkez_bul, yinelenen_birlestir
         ex = ha_fazlasi(img)
         for i, r in d.iterrows():
             nx, ny, ok = merkez_bul(ex, r.x, r.y, r.cap_px, r.x_kat, r.y_kat)
@@ -52,6 +52,14 @@ def bir(job):
                 kay.append(dict(alan=alan, ad=r.ad, sinif=r.sinif, cap_px=r.cap_px, x_eski=r.x, y_eski=r.y, x=nx, y=ny,
                                 kayma_px=float(np.hypot(nx - r.x, ny - r.y))))
                 d.loc[i, "x"], d.loc[i, "y"] = nx, ny
+    if kay and len(d) > 1:
+        # merkez duzeltmesi ayni nesnenin iki adini ayni merkeze toplayabilir: yeniden birlestir
+        d = d.assign(katman=np.where(d.sinif == "pn", "A", "B"), alan=alan)
+        d, n_yin2 = yinelenen_birlestir(d, oran=0.5)
+        d = d.drop(columns=["katman", "alan"])
+        if n_yin2:
+            kay.append(dict(alan=alan, ad="", sinif="yinelenen_atildi", cap_px=np.nan, x_eski=np.nan, y_eski=np.nan,
+                            x=np.nan, y=np.nan, kayma_px=float(n_yin2)))
     d.drop(columns=["x_kat", "y_kat"]).to_csv(lp, index=False)
     lab, n_un = mask_unseen_positives(read_labels(lp, cfg), valid)
     lab["n_pos_unseen"] = np.int64(n_un)
@@ -76,7 +84,7 @@ def main():
     e = pd.read_csv(v / "etiketler.csv")
     from pn_pilot import yinelenen_birlestir
     n0 = int((e.katman == "A").sum())
-    e, n_yin = yinelenen_birlestir(e)
+    e, n_yin = yinelenen_birlestir(e, oran=0.5)
     print(f"yinelenen etiket atildi: {n_yin} (A: {n0} -> {int((e.katman == 'A').sum())})", flush=True)
     e["sinif"] = np.where(e.katman == "A", "pn", "yok_say")
     k = pd.read_csv(v / "etiketler_karistirici.csv")
@@ -96,6 +104,9 @@ def main():
         items = [r[0] for r in sonuc]
         K_ = pd.DataFrame([k_ for r in sonuc for k_ in r[1]])
         K_.to_csv(cache / split / "merkez_duzeltme.csv", index=False)
+        if len(K_) and (K_.sinif == "yinelenen_atildi").any():
+            print(f"{split}: merkez duzeltmesinden sonra yinelenen etiket atildi: {int(K_[K_.sinif == 'yinelenen_atildi'].kayma_px.sum())}", flush=True)
+            K_ = K_[K_.sinif != "yinelenen_atildi"]
         if len(K_):
             print(f"{split}: genis PN merkezi duzeltilen {len(K_)}, kayma px medyan {K_.kayma_px.median():.1f}, "
                   f"%90 {K_.kayma_px.quantile(0.9):.1f}", flush=True)

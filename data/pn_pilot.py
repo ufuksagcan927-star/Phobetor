@@ -767,7 +767,7 @@ def etiket(a):
     e["b_nedeni"] = np.where(e.katman != "B", "", np.where(e.snr < a.esik_a, "snr",
                              np.where(~e.ha_puani, "ps1", np.where(e.kenar, "kenar", np.where(
                                  e.kusurlu, "kusur", np.where(e.buyuk_kayma, "buyuk_kayma", "yildiz_supheli"))))))
-    e, n_yin = yinelenen_birlestir(e)
+    e, n_yin = yinelenen_birlestir(e, oran=0.5)
     print(f"ayni nesneye dusen yinelenen etiket atildi: {n_yin}")
     print("B nedeni:", e[e.katman == "B"].b_nedeni.value_counts().to_dict())
     e.to_csv(os.path.join(a.out, "etiketler.csv"), index=False)
