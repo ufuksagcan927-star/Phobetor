@@ -1,0 +1,14 @@
+{
+  "id": "KULLANICI/phobetor-pn-pilot",
+  "title": "phobetor-pn-pilot",
+  "code_file": "pn_pilot.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": []
+}

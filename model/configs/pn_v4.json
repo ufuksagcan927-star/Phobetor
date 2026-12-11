@@ -1,0 +1,44 @@
+{
+ "_aciklama": "v4 PN veri seti (data/pn_v4_README.md): IPHAS DR2 / VPHAS+ DR4 Halpha, r, i kesitleri, 512 px, 0.4 yay saniyesi/piksel. Tek sinif: gorunur (A) gezegenimsi bulutsu. B/C PN'ler ve SIMBAD 'PN?' adaylari yok sayilir. PN olmayan Ha kaynaklari (HII, Em*, Be*, WR*, Sy*) etiketsiz birakilir: arka plan olarak ogrenilir (zor negatif). Onbellek model/pn_hazirla.py ile kurulur.",
+ "bands": [
+  "HA",
+  "R",
+  "I"
+ ],
+ "noise": null,
+ "flag_hdu": "KUSUR",
+ "flag_mask": 1,
+ "x_col": "x",
+ "y_col": "y",
+ "mag_col": "snr",
+ "classes": [
+  {
+   "ad": "gezegenimsi_bulutsu",
+   "query": "sinif == 'pn'",
+   "match_radius_px": 5.0
+  }
+ ],
+ "ignore": "sinif == 'yok_say'",
+ "size_col": "cap_px",
+ "size_sigma_frac": 0.1,
+ "size_sigma_max": 12.0,
+ "match_size_frac": 0.25,
+ "stretch": 3.0,
+ "heatmap_sigma_px": 1.5,
+ "match_radius_px": 5.0,
+ "ignore_radius_px": 6.0,
+ "crop": 384,
+ "pos_crop_prob": 0.5,
+ "mag_bins": [
+  5,
+  10,
+  20,
+  50,
+  100,
+  1000,
+  1000000000.0
+ ],
+ "base_channels": 32,
+ "buyuk_nesne_esleme": true,
+ "_esleme_notu": "buyuk_nesne_esleme: B/C (yok sayilan) bulutsunun capi icindeki tespit ve zaten bulunmus bir PN'nin icine dusen ikinci tespit yanlis sayilmaz."
+}
