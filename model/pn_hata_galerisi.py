@@ -63,7 +63,7 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, cfg, s = load_model(run / "en_iyi.pt", device)
     cc = json.loads((Path(a.cache) / "config.json").read_text(encoding="utf-8"))
-    for k in ("buyuk_nesne_esleme", "ignore_radius_px", "match_radius_px", "match_size_frac"):
+    for k in ("buyuk_nesne_esleme", "ignore_radius_px", "match_radius_px", "match_size_frac", "nms_px"):
         if k in cc:
             cfg[k] = cc[k]
     thr = thresholds(run, cfg, s)[0]

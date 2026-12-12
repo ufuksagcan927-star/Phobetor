@@ -1,0 +1,30 @@
+# Phobetor v4 PN: uzun3 modeli (yeniden egitmeden) yeni esleme kuraliyla olculur.
+# match_size_frac 0.5 (genis PN'de catalog capinin yaricapi icindeki tespit bulmus sayilir), nms_px 6 (ayni nesneye ikinci tespit atilir).
+import base64, glob, io, json, os, shutil, subprocess, sys, time
+subprocess.run(["git", "clone", "-q", "-b", "claude/project-thread-mfa8jz",
+                "https://github.com/ufuksagcan927-star/Phobetor", "/kaggle/temp/Phobetor"], check=True)
+K = "/kaggle/temp/Phobetor/model"; W = "/kaggle/working"; T = "/kaggle/temp"
+V = [d for d in glob.glob("/kaggle/input/**/pn_pilot/hedefler.csv", recursive=True)][0].rsplit("/", 1)[0]
+ES = [d for d in glob.glob("/kaggle/input/**/pn_uzun3/en_iyi.pt", recursive=True)][0].rsplit("/", 1)[0]
+
+def calis(arg, kuyruk=4000):
+    t0 = time.time()
+    r = subprocess.run([sys.executable, "-W", "ignore"] + arg, cwd=K, capture_output=True, text=True)
+    print(r.stdout[-kuyruk:], r.stderr[-3000:], f"[{time.time() - t0:.0f} s]", flush=True)
+
+C = f"{T}/cache"; R = f"{W}/pn_uzun3"
+calis(["pn_hazirla.py", "--veri", V, "--config", "configs/pn_v4.json", "--cache", C, "--workers", "4",
+       "--yok-say", K.replace("model", "data") + "/pn_v4_elle_yoksay.csv"], kuyruk=1500)
+shutil.copytree(ES, R, dirs_exist_ok=True)
+for f in ("dogrulama.json", "test.json"):
+    if os.path.exists(f"{R}/{f}"): os.remove(f"{R}/{f}")
+calis(["pn_yeniden_olc.py", "--cache", C, "--run", R, "--test"])
+for s in ("val", "test"):
+    calis(["pn_hata_galerisi.py", "--cache", C, "--run", R, "--veri", V, "--split", s], kuyruk=2000)
+from PIL import Image
+for p in sorted(glob.glob(f"{R}/*.jpg")):
+    im = Image.open(p).convert("RGB"); im.thumbnail((1100, 1100))
+    b = io.BytesIO(); im.save(b, "JPEG", quality=72)
+    s = base64.b64encode(b.getvalue()).decode()
+    for i in range(0, len(s), 4000):
+        print(f"IMG {os.path.basename(p)} {i // 4000} {s[i:i + 4000]}", flush=True)

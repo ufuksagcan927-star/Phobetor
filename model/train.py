@@ -17,7 +17,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from common import class_names, decode, finalize_config, label_margin, make_targets, match, prop_errors, prop_stats, recall_by_mag, summarize
+from common import yakin_tespit_birlestir, class_names, decode, finalize_config, label_margin, make_targets, match, prop_errors, prop_stats, recall_by_mag, summarize
 from net import PhobetorNet, focal_loss, offset_loss, prop_loss
 
 # karma hassasiyet: destekleniyorsa bfloat16 (float16 buyuk degerlerde tasip NaN uretebiliyor)
@@ -171,6 +171,7 @@ def evaluate_split(model, split, cfg, device, limit=0, thr_decode=0.05):
         v = np.asarray(v)
         heat[:, v == 0] = 0.0
         det = decode(heat, off, props, thr=thr_decode)
+        det = yakin_tespit_birlestir(det, float(cfg.get("nms_px", 0) or 0))
         m = match(det, lab, cfg)
         # bayrakli piksellerdeki (hayalet, doyma izi...) eslesmeyen tespitler yanlis sayilmaz
         if len(det):

@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from common import _inv_tf, class_names, decode, read_image
+from common import _inv_tf, class_names, decode, read_image, yakin_tespit_birlestir
 from evaluate import load_model, thresholds
 from prepare import sample_name
 from train import predict_full
@@ -42,6 +42,7 @@ def main():
         heat, off, pmap = predict_full(model, x, device)
         heat[:, ~valid] = 0.0
         det = decode(heat, off, pmap, thr=min(thr))
+        det = yakin_tespit_birlestir(det, float(cfg.get("nms_px", 0) or 0))
         det = det[det[:, 2] >= t[det[:, 3].astype(int)]]
         d = pd.DataFrame(dict(x=det[:, 0], y=det[:, 1], sinif=[names[int(c) - 1] for c in det[:, 3]], skor=det[:, 2]))
         for k, n in enumerate(names):

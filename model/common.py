@@ -370,6 +370,25 @@ def decode(heat, offset, props=None, thr=0.05, max_det=200000):
     return out.astype(np.float32)
 
 
+def yakin_tespit_birlestir(det, r):
+    """Ofsetten sonra birbirine r pikselden yakin dusen tespitlerden yalniz en yuksek skorlusu kalir
+    (genis bir nesnede 3x3 tepe aramasi ayni nesneye iki tepe verebilir). r <= 0 ise dokunmaz."""
+    if r is None or r <= 0 or len(det) < 2:
+        return det
+    from scipy.spatial import cKDTree
+    o = np.argsort(-det[:, 2], kind="stable")
+    d = det[o]
+    tree = cKDTree(d[:, :2])
+    sil = np.zeros(len(d), bool)
+    for i in range(len(d)):
+        if sil[i]:
+            continue
+        for j in tree.query_ball_point(d[i, :2], r):
+            if j > i:
+                sil[j] = True
+    return d[~sil]
+
+
 # ----------------------------------------------------------------------------------------------
 # Esleme ve olcum
 # ----------------------------------------------------------------------------------------------

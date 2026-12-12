@@ -22,7 +22,7 @@
  "size_col": "cap_px",
  "size_sigma_frac": 0.1,
  "size_sigma_max": 12.0,
- "match_size_frac": 0.25,
+ "match_size_frac": 0.5,
  "stretch": 3.0,
  "heatmap_sigma_px": 1.5,
  "match_radius_px": 5.0,
@@ -40,5 +40,6 @@
  ],
  "base_channels": 32,
  "buyuk_nesne_esleme": true,
- "_esleme_notu": "buyuk_nesne_esleme: B/C (yok sayilan) bulutsunun capi icindeki tespit ve zaten bulunmus bir PN'nin icine dusen ikinci tespit yanlis sayilmaz."
+ "_esleme_notu": "buyuk_nesne_esleme: B/C (yok sayilan) bulutsunun capi icindeki tespit ve zaten bulunmus bir PN'nin icine dusen ikinci tespit yanlis sayilmaz. match_size_frac 0.5: genis PN'de katalog capinin yaricapi icine dusen tespit o PN'yi bulmus sayilir (halka/disk merkezi belirsiz). nms_px 6: ofsetten sonra 6 px icindeki ikinci tespit ayni nesnedir, atilir.",
+ "nms_px": 6.0
 }
