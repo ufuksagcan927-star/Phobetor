@@ -17,7 +17,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from common import class_names, decode, finalize_config, label_margin, make_targets, match, prop_errors, prop_stats, recall_by_mag, summarize
+from common import kucult, olcekler_birlestir, yakin_tespit_birlestir, class_names, decode, finalize_config, label_margin, make_targets, match, prop_errors, prop_stats, recall_by_mag, summarize
 from net import PhobetorNet, focal_loss, offset_loss, prop_loss
 
 # karma hassasiyet: destekleniyorsa bfloat16 (float16 buyuk degerlerde tasip NaN uretebiliyor)
@@ -89,6 +89,15 @@ class Patches(Dataset):
         cfg = self.cfg
         j = int(rng.integers(len(self.split)))
         x, v, lab = self.split.get(j)
+        oa = cfg.get("olcek_artirma") or {}
+        if self.aug and oa and rng.random() < float(oa.get("p", 0.0)):
+            # kucultulmus goruntu: genis sonuk kabuklar olagan boyuta iner (cok olcekli taramada ayni kucultme kullanilir)
+            f = int(rng.choice(oa.get("katlar", [2, 4])))
+            x, v = kucult(x, v, f, cfg["stretch"])
+            lab = dict(lab)
+            lab["x"] = ((lab["x"] + 0.5) / f - 0.5).astype(np.float32)
+            lab["y"] = ((lab["y"] + 0.5) / f - 0.5).astype(np.float32)
+            lab["size"] = (lab["size"] / f).astype(np.float32)
         H, W = x.shape[1], x.shape[2]
         c = int(cfg["crop"])
         if H < c or W < c:  # kucuk goruntu: kesit boyutuna kadar bos (gecersiz) piksellerle doldurulur
@@ -159,6 +168,30 @@ def predict_full(model, x, device, tile=1024, pad=32):
     return heat, off, props
 
 
+def tespit(model, x, v, cfg, device, thr_decode=0.05):
+    """Tam goruntude tespit. cfg['cok_olcek'] (ornegin [2, 4]) verilirse goruntu bu katlarla kucultulup yeniden
+    taranir; tespitler tam cozunurluge tasinir ve olcekler arasi yinelenenler atilir."""
+    nms = float(cfg.get("nms_px", 0) or 0)
+    heat, off, props = predict_full(model, x, device)
+    heat[:, v == 0] = 0.0
+    det = yakin_tespit_birlestir(decode(heat, off, props, thr=thr_decode), nms)
+    katlar = [int(f) for f in (cfg.get("cok_olcek") or []) if int(f) > 1]
+    if not katlar:
+        return det
+    hepsi = [(det, 1)]
+    for f in katlar:
+        xs, vs = kucult(x, v, f, cfg["stretch"])
+        h, o, p = predict_full(model, xs, device)
+        h[:, vs == 0] = 0.0
+        d = yakin_tespit_birlestir(decode(h, o, p, thr=thr_decode), nms)
+        if len(d):
+            d = d.copy()
+            d[:, 0] = (d[:, 0] + 0.5) * f - 0.5
+            d[:, 1] = (d[:, 1] + 0.5) * f - 0.5
+        hepsi.append((d, f))
+    return olcekler_birlestir(hepsi, max(nms, 1.0))
+
+
 def evaluate_split(model, split, cfg, device, limit=0, thr_decode=0.05):
     """Her goruntu icin (tespitler, esleme, etiketler) listesi."""
     model.eval()
@@ -167,10 +200,8 @@ def evaluate_split(model, split, cfg, device, limit=0, thr_decode=0.05):
     idx = range(len(split)) if not limit or limit >= len(split) else np.unique(np.linspace(0, len(split) - 1, limit).round().astype(int))
     for i in idx:
         x, v, lab = split.get(i)
-        heat, off, props = predict_full(model, x, device)
         v = np.asarray(v)
-        heat[:, v == 0] = 0.0
-        det = decode(heat, off, props, thr=thr_decode)
+        det = tespit(model, x, v, cfg, device, thr_decode)
         m = match(det, lab, cfg)
         # bayrakli piksellerdeki (hayalet, doyma izi...) eslesmeyen tespitler yanlis sayilmaz
         if len(det):

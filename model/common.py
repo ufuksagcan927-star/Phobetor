@@ -370,6 +370,63 @@ def decode(heat, offset, props=None, thr=0.05, max_det=200000):
     return out.astype(np.float32)
 
 
+def kucult(x, v, f, stretch):
+    """Normallesmis goruntuyu (asinh(S/N / stretch)) f x f bloklarla kucultur, gercek bir kucultulmus goruntunun
+    normallesmesine denk: once S/N'ye geri donulur, blok ortalamasi alinir, gurultu f kat azaldigi icin f ile
+    carpilir (yeni S/N), sonra yeniden asinh. v: blokta gecersiz (0) varsa 0, yoksa bayrakli (2) varsa 2, yoksa 1.
+    Kenardan artan pikseller atilir. Genis, sonuk kabuklar (60-190 px) kucultulmus goruntude olagan boyutlu bulutsu olur."""
+    C, H, W = x.shape
+    h, w = H // f, W // f
+    z = float(stretch) * np.sinh(np.asarray(x[:, :h * f, :w * f], dtype=np.float32))
+    z = z.reshape(C, h, f, w, f).mean((2, 4)) * f
+    xs = np.arcsinh(z / float(stretch)).astype(np.float32)
+    vv = np.asarray(v[:h * f, :w * f]).reshape(h, f, w, f)
+    vs = np.where((vv == 0).any((1, 3)), 0, np.where((vv == 2).any((1, 3)), 2, 1)).astype(np.asarray(v).dtype)
+    return xs, vs
+
+
+def olcekler_birlestir(dets, nms_px):
+    """Farkli olceklerdeki tespitler [(det, f), ...] (koordinatlar zaten tam cozunurlukte): skora gore azalan sirayla,
+    daha guclu bir tespitin nms_px x max(f1, f2) yakinindaki tespit atilir (ayni nesne, iki olcekte)."""
+    dets = [(d, f) for d, f in dets if len(d)]
+    if not dets:
+        return np.zeros((0, 4), np.float32)
+    D = np.concatenate([d for d, _ in dets])
+    F = np.concatenate([np.full(len(d), f, np.float32) for d, f in dets])
+    o = np.argsort(-D[:, 2], kind="stable")
+    D, F = D[o], F[o]
+    from scipy.spatial import cKDTree
+    tree = cKDTree(D[:, :2])
+    sil = np.zeros(len(D), bool)
+    rmax = float(nms_px) * float(F.max())
+    for i in range(len(D)):
+        if sil[i]:
+            continue
+        for j in tree.query_ball_point(D[i, :2], rmax):
+            if j > i and not sil[j] and np.hypot(*(D[j, :2] - D[i, :2])) <= float(nms_px) * max(F[i], F[j]):
+                sil[j] = True
+    return D[~sil]
+
+
+def yakin_tespit_birlestir(det, r):
+    """Ofsetten sonra birbirine r pikselden yakin dusen tespitlerden yalniz en yuksek skorlusu kalir
+    (genis bir nesnede 3x3 tepe aramasi ayni nesneye iki tepe verebilir). r <= 0 ise dokunmaz."""
+    if r is None or r <= 0 or len(det) < 2:
+        return det
+    from scipy.spatial import cKDTree
+    o = np.argsort(-det[:, 2], kind="stable")
+    d = det[o]
+    tree = cKDTree(d[:, :2])
+    sil = np.zeros(len(d), bool)
+    for i in range(len(d)):
+        if sil[i]:
+            continue
+        for j in tree.query_ball_point(d[i, :2], r):
+            if j > i:
+                sil[j] = True
+    return d[~sil]
+
+
 # ----------------------------------------------------------------------------------------------
 # Esleme ve olcum
 # ----------------------------------------------------------------------------------------------
@@ -398,6 +455,14 @@ def match(det, lab, cfg):
     itree = cKDTree(np.stack([lab["x"][q], lab["y"][q]], 1)) if q.any() else None
     ir = max(float(cfg["match_radius_px"]), float(cfg["ignore_radius_px"]))
     taken = np.zeros(len(p), bool)
+    # istege bagli (cfg['buyuk_nesne_esleme']): buyuk nesnelerde (bulutsu) yok sayma yaricapi boyuta gore buyur, ve
+    # zaten bulunmus bir nesnenin icine dusen ikinci tespit yanlis sayilmaz (ayni nesne, merkez belirsiz)
+    buyuk = bool(cfg.get("buyuk_nesne_esleme")) and bool(cfg.get("size_col"))
+    if buyuk:
+        isz = _size(lab)[q] if q.any() else np.zeros(0, np.float32)
+        irr = np.where(np.isfinite(isz), np.maximum(ir, 0.5 * isz), ir).astype(np.float32)
+        ixy = np.stack([lab["x"][q], lab["y"][q]], 1) if q.any() else np.zeros((0, 2), np.float32)
+        prr = np.where(np.isfinite(sz), np.maximum(pr, 0.5 * sz), pr).astype(np.float32) if len(p) else pr
     for j in order:
         x, y = float(det[j, 0]), float(det[j, 1])
         if tree is not None:
@@ -411,6 +476,12 @@ def match(det, lab, cfg):
                     taken[k] = True
                     tgt[j] = p[k]
                     continue
+        if buyuk:
+            if len(ixy) and (np.hypot(ixy[:, 0] - x, ixy[:, 1] - y) <= irr).any():
+                ign[j] = True
+            elif len(p) and (taken & (np.hypot(px - x, py - y) <= prr)).any():
+                ign[j] = True
+            continue
         if itree is not None and itree.query_ball_point([x, y], ir):
             ign[j] = True
     return dict(tgt=tgt, ign=ign)

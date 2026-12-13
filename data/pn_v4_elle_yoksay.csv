@@ -1,0 +1,55 @@
+alan,ad,bolum,snr,karar
+pn01734,G332.5-02.2,test,6.2,gorunmuyor
+pn02390,PHR J1748-3844,test,7.3,gorunmuyor
+pn01307,G006.5-05.8,test,7.6,gorunmuyor
+pn01560,G051.9-02.5,test,8.7,gorunmuyor
+pn01275,SSTGLMC G327.8259-00.8710,test,9.7,gorunmuyor
+pn01568,G051.7-01.7,test,9.8,goruntu_hatasi
+pn01128,G327.3-02.5,test,10.7,gorunmuyor
+pn02131,SSTGLMC G327.8259-00.8710,test,11.0,gorunmuyor
+pn02215,WISEA J184530.00-251214.6,test,11.4,goruntu_hatasi
+pn00440,We 1-  2,test,12.2,goruntu_hatasi
+pn01727,G299.5+02.3,train,5.0,gorunmuyor
+pn01324,G261.2-04.6,train,5.1,gorunmuyor
+pn01528,G291.6+00.8,train,5.4,gorunmuyor
+pn01067,G127.6-01.1,train,5.7,goruntu_hatasi
+pn01594,JaSt 92,train,6.0,gorunmuyor
+pn01893,G002.0+06.2,train,6.3,gorunmuyor
+pn02180,G000.9-00.9,train,6.4,gorunmuyor
+pn00886,JaSt 87,train,6.4,gorunmuyor
+pn02157,PHR J1335-6015,train,6.8,goruntu_hatasi
+pn00909,G157.1+04.4,train,7.0,goruntu_hatasi
+pn02376,G002.6-02.8 a,train,7.8,gorunmuyor
+pn01795,PTB 30,train,7.8,gorunmuyor
+pn01248,G328.0+01.8,train,7.9,goruntu_hatasi
+pn01940,G000.3+07.3,train,7.9,gorunmuyor
+pn01168,G004.9+03.4,train,7.9,gorunmuyor
+pn01205,G324.4+03.8,train,8.1,gorunmuyor
+pn01583,G001.8-03.2,train,8.3,gorunmuyor
+pn01655,2MASS J19045730+0744153,train,8.5,gorunmuyor
+pn01787,G000.9-03.3,train,8.7,gorunmuyor
+pn01868,[GTA2012] 6,train,8.7,goruntu_hatasi
+pn01211,G174.5-03.0,train,9.1,gorunmuyor
+pn01261,NAME LDu 14,train,9.2,goruntu_hatasi
+pn00970,JaSt 96,train,9.5,gorunmuyor
+pn02026,PHR J1702-4443,train,9.7,goruntu_hatasi
+pn02146,G359.3-02.8,train,9.8,gorunmuyor
+pn01285,G003.3-06.1,train,9.9,goruntu_hatasi
+pn01888,G002.4-02.6,train,10.1,gorunmuyor
+pn01445,G002.9-03.0,train,10.9,gorunmuyor
+pn01967,IRAS 19071+0857,train,11.0,goruntu_hatasi
+pn01177,G355.2-05.0,train,12.6,gorunmuyor
+pn02400,G014.6+01.0,train,12.6,gorunmuyor
+pn01124,G000.6-03.2,train,12.9,goruntu_hatasi
+pn02405,G037.6-04.7,train,13.5,gorunmuyor
+pn02165,OGLE-2002-BUL-055,train,13.6,gorunmuyor
+pn01387,G052.0+02.7,train,15.7,goruntu_hatasi
+pn01550,G044.4+03.1,train,15.7,goruntu_hatasi
+pn01685,G215.5-01.4,train,17.0,gorunmuyor
+pn01990,G002.9-03.6,train,17.0,gorunmuyor
+pn00499,He 2- 11,val,5.0,goruntu_hatasi
+pn01615,G359.0+03.0,val,5.1,gorunmuyor
+pn01103,MPA J1719-3043,val,7.9,goruntu_hatasi
+pn01220,G027.7-00.6,val,9.5,gorunmuyor
+pn01775,G357.3+05.7,val,10.1,gorunmuyor
+pn02189,JaSt  1,val,19.3,gorunmuyor

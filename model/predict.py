@@ -15,10 +15,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-from common import _inv_tf, class_names, decode, read_image
+from common import _inv_tf, class_names, decode, read_image, yakin_tespit_birlestir
 from evaluate import load_model, thresholds
 from prepare import sample_name
-from train import predict_full
+from train import tespit, predict_full
 
 
 def main():
@@ -39,9 +39,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for f in a.files:
         x, valid, _ = read_image(f, cfg)
-        heat, off, pmap = predict_full(model, x, device)
-        heat[:, ~valid] = 0.0
-        det = decode(heat, off, pmap, thr=min(thr))
+        det = tespit(model, x, np.asarray(valid).astype(np.uint8), cfg, device, thr_decode=min(thr))
         det = det[det[:, 2] >= t[det[:, 3].astype(int)]]
         d = pd.DataFrame(dict(x=det[:, 0], y=det[:, 1], sinif=[names[int(c) - 1] for c in det[:, 3]], skor=det[:, 2]))
         for k, n in enumerate(names):
